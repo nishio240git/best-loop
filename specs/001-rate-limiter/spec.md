@@ -59,6 +59,7 @@
 
 - rate が 0 以下、NaN、inf のときは作成時に `ValueError`（作れない方が安全）
 - reset に NaN・inf を渡したら `ValueError` で、状態は変えない
+- initial に NaN・inf を渡したら作成時に `ValueError`（作れない方が安全。reset と同じ扱い）
 - dt が非常に大きい（通信が途絶えたあと）ときも、1回の変化は `rate * dt` を超えない（このとき目標に一気に到達しうるのは仕様どおり）
 
 ## Requirements *(mandatory)*
@@ -73,6 +74,7 @@
 - **FR-006**: rate が正の有限値でなければ作成時に `ValueError`
 - **FR-007**: `reset(value)` で出力を value にし、`last_fault` を None にする。value が有限でなければ `ValueError`
 - **FR-008**: 現在の出力を `value` 属性（読み取り）で取れる
+- **FR-009**: initial が有限でなければ作成時に `ValueError`（2026-12-25 追記。レビュー R1-safety-1 で見つかった仕様の穴）
 
 ### Key Entities
 

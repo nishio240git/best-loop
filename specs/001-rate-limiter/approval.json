@@ -1,7 +1,7 @@
 {
   "feature": "001-rate-limiter",
   "approved_by": "Claude",
-  "approved_at": "2026-12-24T20:58:01+0000",
+  "approved_at": "2026-12-24T21:43:16+0000",
   "known_failures": [
     "tests.test_control.TestMovingAverage.test_window",
     "tests.test_control.TestMovingAverage.test_window_equals_length",
