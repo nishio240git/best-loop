@@ -1,0 +1,22 @@
+# best-loop の開発ツール設定（パッケージとして配布はしない）
+[project]
+name = "best-loop"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [".specify", ".claude", ".loop"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade
+select = ["E", "F", "I", "B", "UP"]
+# 行の長さは formatter に任せる（日本語の文字列は折り返さない）
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["loopdemo", "loop"]
+exclude = ["^\\.specify/"]
+warn_unused_ignores = true
+warn_return_any = true

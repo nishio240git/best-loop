@@ -1,0 +1,231 @@
+"""パイプラインの小さな操作をまとめたコマンド。loop/run.sh と /loop-run スキルから呼ぶ。
+
+python3 loop/loopctl.py start specs/001-x   # 実行中の印（.loop/state.json）を立てる。Stop hook がゲートに切り替わる
+python3 loop/loopctl.py phases --open       # 未完了タスクのあるフェーズ名を1行ずつ
+python3 loop/loopctl.py phase "Phase 3"     # いま実装しているフェーズ（--clear で外す）
+python3 loop/loopctl.py prepare-round 1     # レビュー用の差分と変更ファイル一覧を round-1/ に書く
+python3 loop/loopctl.py next-round          # 次のラウンド番号
+python3 loop/loopctl.py extract RAW OUT     # claude -p --output-format json の出力から JSON を取り出す
+python3 loop/loopctl.py pr-body             # PR 本文を .loop/<feature>/pr-body.md に書く
+python3 loop/loopctl.py stop                # 実行中の印を外す
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from loop.common import (
+    APPROVAL_NAME,
+    ROOT,
+    STATE_FILE,
+    approval_commit,
+    changed_files,
+    feature_dir,
+    git,
+    load_state,
+    parse_phases,
+    read_json,
+    write_json,
+)
+
+
+def _spec_dir(state: dict[str, Any] | None = None) -> Path:
+    state = state or load_state()
+    if not state:
+        raise SystemExit("実行中のパイプラインがありません（loopctl.py start を先に）")
+    return ROOT / str(state["spec_dir"])
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    spec_dir = (ROOT / args.spec_dir).resolve()
+    if not (spec_dir / APPROVAL_NAME).exists() or approval_commit(spec_dir) is None:
+        print(
+            f"{spec_dir.relative_to(ROOT)} は承認されていません。人が loop/approve.py で承認してください。"
+        )
+        return 1
+    write_json(
+        STATE_FILE,
+        {
+            "spec_dir": str(spec_dir.relative_to(ROOT)),
+            "feature": spec_dir.name,
+            "phase": None,
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        },
+    )
+    print(f"開始: {spec_dir.name}（base {str(approval_commit(spec_dir))[:7]}）")
+    return 0
+
+
+def cmd_stop(_: argparse.Namespace) -> int:
+    STATE_FILE.unlink(missing_ok=True)
+    return 0
+
+
+def cmd_phase(args: argparse.Namespace) -> int:
+    state = load_state()
+    if not state:
+        raise SystemExit("実行中のパイプラインがありません")
+    state["phase"] = None if args.clear else args.key
+    write_json(STATE_FILE, state)
+    return 0
+
+
+def phase_key(title: str) -> str:
+    """'Phase 3: User Story 1 - ...' → 'Phase 3'。コロンがなければ見出し全体。"""
+    return title.split(":", 1)[0].strip()
+
+
+def cmd_phases(args: argparse.Namespace) -> int:
+    spec_dir = ROOT / args.spec_dir if args.spec_dir else _spec_dir()
+    for p in parse_phases((spec_dir / "tasks.md").read_text(encoding="utf-8")):
+        if args.open and not p.open_tasks:
+            continue
+        print(phase_key(p.title))
+    return 0
+
+
+def cmd_next_round(_: argparse.Namespace) -> int:
+    fdir = feature_dir(_spec_dir().name)
+    nums = [
+        int(m.group(1)) for d in fdir.glob("round-*") if (m := re.match(r"round-(\d+)$", d.name))
+    ]
+    done = [n for n in nums if (fdir / f"round-{n}" / "verdict.json").exists()]
+    print(max(done, default=0) + 1)
+    return 0
+
+
+def cmd_prepare_round(args: argparse.Namespace) -> int:
+    spec_dir = _spec_dir()
+    base = approval_commit(spec_dir)
+    assert base is not None
+    rd = feature_dir(spec_dir.name) / f"round-{args.n}"
+    rd.mkdir(parents=True, exist_ok=True)
+    files = [f for f in changed_files(base) if not f.startswith(".loop/")]
+    (rd / "changed-files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
+    patch = git("diff", base)
+    for f in git("ls-files", "--others", "--exclude-standard").splitlines():
+        if f.startswith(".loop/"):
+            continue
+        proc = subprocess.run(
+            ["git", "diff", "--no-index", "--", "/dev/null", f],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        patch += proc.stdout
+    (rd / "diff.patch").write_text(patch, encoding="utf-8")
+    print(f"{rd.relative_to(ROOT)}: 変更 {len(files)} ファイル")
+    return 0
+
+
+def extract_json(raw: str) -> dict[str, Any]:
+    """--output-format json の結果から構造化出力を取り出す。だめなら result 本文の JSON を探す。"""
+    data = json.loads(raw)
+    if isinstance(data, dict) and isinstance(data.get("structured_output"), dict):
+        structured: dict[str, Any] = data["structured_output"]
+        return structured
+    text = data.get("result", "") if isinstance(data, dict) else ""
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError("JSON が見つからない")
+    obj = json.loads(m.group(0))
+    if not isinstance(obj, dict):
+        raise ValueError("JSON がオブジェクトではない")
+    return obj
+
+
+def cmd_extract(args: argparse.Namespace) -> int:
+    try:
+        obj = extract_json(Path(args.raw).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        # 出力ファイルを作らない → 判定役が「結果が読めない」として人に回す（安全側）
+        print(f"{args.raw}: 取り出せませんでした（{e}）", file=sys.stderr)
+        return 1
+    write_json(Path(args.out), obj)
+    return 0
+
+
+def cmd_pr_body(_: argparse.Namespace) -> int:
+    spec_dir = _spec_dir()
+    fdir = feature_dir(spec_dir.name)
+    approval = read_json(spec_dir / APPROVAL_NAME) or {}
+    gates = read_json(fdir / "gates-last.json", default=[]) or []
+    verdicts = [
+        v
+        for v in (read_json(d / "verdict.json") for d in sorted(fdir.glob("round-*")))
+        if isinstance(v, dict)
+    ]
+    rel = spec_dir.relative_to(ROOT)
+    out = [
+        f"仕様 `{rel}` をループ型パイプライン（実装 → 機械チェック → 観点別レビュー）で実装しました。",
+        "",
+        f"- 仕様の承認: {approval.get('approved_by', '?')}（{approval.get('approved_at', '?')}）",
+        "- 機械チェック: " + ", ".join(f"{g['name']} {'OK' if g['ok'] else 'FAIL'}" for g in gates),
+    ]
+    if verdicts:
+        last = verdicts[-1]
+        out.append(
+            f"- レビュー: {len(verdicts)} ラウンドで {last['decision']}（{'; '.join(last['reasons'])}）"
+        )
+        out += ["", "## レビューの経過", ""]
+        for v in verdicts:
+            out.append(f"- ラウンド{v['round']}: {v['decision']}、重大 {len(v['blocking'])} 件")
+        rest = [
+            f for f in verdicts[-1].get("others", []) if f["status"] in ("deferred", "downgraded")
+        ]
+        if rest:
+            out += ["", "## 持ち越した軽い指摘（直していません）", ""]
+            out += [f"- [{f['severity']}] {f['file']} — {f['title']}" for f in rest]
+        scope = [f for f in verdicts[-1].get("others", []) if f["status"] == "out_of_scope"]
+        if scope:
+            out += ["", "## 範囲外の指摘（別件）", ""]
+            out += [f"- [{f['severity']}] {f['file']} — {f['title']}" for f in scope]
+    out += ["", f"記録: `.loop/{spec_dir.name}/`（ゲートのログ、各ラウンドの指摘と判定）"]
+    path = fdir / "pr-body.md"
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    print(path.relative_to(ROOT))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("spec_dir")
+    s.set_defaults(fn=cmd_start)
+    sub.add_parser("stop").set_defaults(fn=cmd_stop)
+    s = sub.add_parser("phase")
+    s.add_argument("key", nargs="?")
+    s.add_argument("--clear", action="store_true")
+    s.set_defaults(fn=cmd_phase)
+    s = sub.add_parser("phases")
+    s.add_argument("--open", action="store_true")
+    s.add_argument("--spec-dir")
+    s.set_defaults(fn=cmd_phases)
+    sub.add_parser("next-round").set_defaults(fn=cmd_next_round)
+    s = sub.add_parser("prepare-round")
+    s.add_argument("n", type=int)
+    s.set_defaults(fn=cmd_prepare_round)
+    s = sub.add_parser("extract")
+    s.add_argument("raw")
+    s.add_argument("out")
+    s.set_defaults(fn=cmd_extract)
+    sub.add_parser("pr-body").set_defaults(fn=cmd_pr_body)
+    args = ap.parse_args(argv)
+    rc: int = args.fn(args)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
