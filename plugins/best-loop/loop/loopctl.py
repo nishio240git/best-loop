@@ -1,13 +1,14 @@
-"""パイプラインの小さな操作をまとめたコマンド。loop/run.sh と /loop-run スキルから呼ぶ。
+"""パイプラインの小さな操作をまとめたコマンド。run.sh と /best-loop:loop-run スキルから呼ぶ。
 
-python3 loop/loopctl.py start specs/001-x   # 実行中の印（.loop/state.json）を立てる。Stop hook がゲートに切り替わる
-python3 loop/loopctl.py phases --open       # 未完了タスクのあるフェーズ名を1行ずつ
-python3 loop/loopctl.py phase "Phase 3"     # いま実装しているフェーズ（--clear で外す）
-python3 loop/loopctl.py prepare-round 1     # レビュー用の差分と変更ファイル一覧を round-1/ に書く
-python3 loop/loopctl.py next-round          # 次のラウンド番号
-python3 loop/loopctl.py extract RAW OUT     # claude -p --output-format json の出力から JSON を取り出す
-python3 loop/loopctl.py pr-body             # PR 本文を .loop/<feature>/pr-body.md に書く
-python3 loop/loopctl.py stop                # 実行中の印を外す
+best-loop ctl start specs/001-x   # 実行中の印（.loop/state.json）を立てる。Stop hook がゲートに切り替わる
+best-loop ctl phases --open       # 未完了タスクのあるフェーズ名を1行ずつ
+best-loop ctl phase "Phase 3"     # いま実装しているフェーズ（--clear で外す）
+best-loop ctl prepare-round 1     # レビュー用の差分・変更ファイル一覧・参考資料の一覧を round-1/ に書く
+best-loop ctl next-round          # 次のラウンド番号
+best-loop ctl review-settings     # レビューの観点（カンマ区切り）と上限ラウンドを1行で
+best-loop ctl extract RAW OUT     # claude -p --output-format json の出力から JSON を取り出す
+best-loop ctl pr-body             # PR 本文を .loop/<feature>/pr-body.md に書く
+best-loop ctl stop                # 実行中の印を外す
 """
 
 from __future__ import annotations
@@ -32,9 +33,12 @@ from loop.common import (
     changed_files,
     feature_dir,
     git,
+    load_config,
     load_state,
     parse_phases,
     read_json,
+    resolve_spec_dir,
+    review_settings,
     write_json,
 )
 
@@ -47,10 +51,11 @@ def _spec_dir(state: dict[str, Any] | None = None) -> Path:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    spec_dir = (ROOT / args.spec_dir).resolve()
+    load_config()  # 設定がなければここで止める
+    spec_dir = resolve_spec_dir(args.spec_dir)
     if not (spec_dir / APPROVAL_NAME).exists() or approval_commit(spec_dir) is None:
         print(
-            f"{spec_dir.relative_to(ROOT)} は承認されていません。人が loop/approve.py で承認してください。"
+            f"{spec_dir.relative_to(ROOT)} は承認されていません。人が best-loop approve で承認してください。"
         )
         return 1
     write_json(
@@ -125,7 +130,39 @@ def cmd_prepare_round(args: argparse.Namespace) -> int:
         )
         patch += proc.stdout
     (rd / "diff.patch").write_text(patch, encoding="utf-8")
+    # レビュー役に読ませる参考資料（設定の review.context と最新の成績）
+    config = load_config()
+    _, _, context = review_settings(config)
+    lines = [f"- {c}" for c in context]
+    score = config.get("score") or {}
+    if score.get("run") and not score.get("in_gates", True):
+        # 成績を合否に使わない設定でも、レビューの前に測って記録だけはする
+        from loop.gates import record_score, run_score
+
+        data, err = run_score(config)
+        if data is not None:
+            record_score(data, spec_dir.name)
+        else:
+            lines.append(f"- （成績を測れませんでした: {err.splitlines()[0]}）")
+    last = feature_dir(spec_dir.name) / "score-last.json"
+    if last.exists():
+        lines.append(f"- {last.relative_to(ROOT)}（最新の成績）")
+    approval = read_json(spec_dir / APPROVAL_NAME) or {}
+    if approval.get("baseline_score"):
+        lines.append(
+            f"- {(spec_dir / APPROVAL_NAME).relative_to(ROOT)} の baseline_score（承認時点の成績）"
+        )
+    (rd / "context.md").write_text(
+        "# このリポジトリでレビュー前に読むもの\n\n" + ("\n".join(lines) or "（なし）") + "\n",
+        encoding="utf-8",
+    )
     print(f"{rd.relative_to(ROOT)}: 変更 {len(files)} ファイル")
+    return 0
+
+
+def cmd_review_settings(_: argparse.Namespace) -> int:
+    perspectives, max_rounds, _ctx = review_settings(load_config())
+    print(f"{','.join(perspectives)} {max_rounds}")
     return 0
 
 
@@ -191,7 +228,17 @@ def cmd_pr_body(_: argparse.Namespace) -> int:
         if scope:
             out += ["", "## 範囲外の指摘（別件）", ""]
             out += [f"- [{f['severity']}] {f['file']} — {f['title']}" for f in scope]
-    out += ["", f"記録: `.loop/{spec_dir.name}/`（ゲートのログ、各ラウンドの指摘と判定）"]
+    base_score = approval.get("baseline_score")
+    last_score = read_json(fdir / "score-last.json")
+    if base_score or last_score:
+        shown: dict[str, Any] = last_score or base_score or {}
+        keys = (load_config().get("score") or {}).get("show") or list(shown)[:6]
+        out += ["", "## 成績", "", "| 項目 | 承認時点 | 最新 |", "| :- | -: | -: |"]
+        for k in keys:
+            out.append(
+                f"| {k} | {(base_score or {}).get(k, '-')} | {(last_score or {}).get(k, '-')} |"
+            )
+    out += ["", f"記録: `.loop/{spec_dir.name}/`（ゲートのログ、成績、各ラウンドの指摘と判定）"]
     path = fdir / "pr-body.md"
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(path.relative_to(ROOT))
@@ -214,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--spec-dir")
     s.set_defaults(fn=cmd_phases)
     sub.add_parser("next-round").set_defaults(fn=cmd_next_round)
+    sub.add_parser("review-settings").set_defaults(fn=cmd_review_settings)
     s = sub.add_parser("prepare-round")
     s.add_argument("n", type=int)
     s.set_defaults(fn=cmd_prepare_round)

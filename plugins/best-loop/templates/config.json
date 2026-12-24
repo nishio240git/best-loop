@@ -1,0 +1,17 @@
+{
+  "_comment": "best-loop の設定。このリポジトリで回すチェック、守るファイル、成績、レビューの観点を書く。詳しくはプラグインの README。",
+  "gates": [
+    {"name": "build", "run": "make build", "timeout": 900, "stop_on_fail": true},
+    {"name": "lint", "run": "python3 -m ruff check {changed:*.py}"},
+    {"name": "tests", "type": "unittest", "dirs": ["tests"]}
+  ],
+  "protect": {
+    "frozen": [],
+    "append_only": ["tests/"]
+  },
+  "review": {
+    "perspectives": ["spec", "safety", "realtime", "maintainability"],
+    "max_rounds": 3,
+    "context": []
+  }
+}
