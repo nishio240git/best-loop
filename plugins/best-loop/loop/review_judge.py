@@ -1,6 +1,6 @@
 """観点別レビューの結果を集めて、次に何をするかを機械的に決める（判定役）。
 
-  python3 loop/review_judge.py --feature 001-rate-limiter --round 2
+  best-loop judge --feature 001-rate-limiter --round 2
 
 入力  .loop/<feature>/round-N/<観点>.json   レビュー役の出力（schemas/review.schema.json）
       .loop/<feature>/round-N/changed-files.txt  base からの変更ファイル（範囲の判定に使う）
@@ -25,7 +25,7 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from loop.common import feature_dir, read_json, write_json
+from loop.common import feature_dir, load_config, read_json, review_settings, write_json
 
 PASS, FIX, ESCALATE = "PASS", "FIX", "ESCALATE"
 EXIT = {PASS: 0, FIX: 10, ESCALATE: 20}
@@ -207,9 +207,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--feature", required=True)
     ap.add_argument("--round", type=int, required=True)
-    ap.add_argument("--perspectives", default="spec,safety,realtime,maintainability")
-    ap.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS)
+    ap.add_argument(
+        "--perspectives", help="カンマ区切り（省略時は .best-loop/config.json の review）"
+    )
+    ap.add_argument("--max-rounds", type=int, help=f"省略時は設定、なければ {DEFAULT_MAX_ROUNDS}")
     args = ap.parse_args(argv)
+    cfg_perspectives, cfg_max, _ = review_settings(load_config(required=False))
+    if args.perspectives is None:
+        args.perspectives = ",".join(cfg_perspectives)
+    if args.max_rounds is None:
+        args.max_rounds = cfg_max
 
     base = feature_dir(args.feature)
     round_dir = base / f"round-{args.round}"

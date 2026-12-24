@@ -1,0 +1,9 @@
+{
+  "name": "best-loop",
+  "displayName": "best-loop",
+  "version": "0.1.0",
+  "description": "仕様（Spec Kit）→ 実装 → 機械チェック（Stop hook）→ 観点別の敵対的レビュー → 判定 を回すループ型開発パイプライン。チェックや成績の測り方は各リポジトリの .best-loop/config.json で指定する。",
+  "author": {"name": "nishio240git"},
+  "repository": "https://github.com/nishio240git/best-loop",
+  "keywords": ["loop", "spec-kit", "stop-hook", "review", "benchmark"]
+}
