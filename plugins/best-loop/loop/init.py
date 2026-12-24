@@ -22,13 +22,12 @@ if __package__ in (None, ""):
 
 from loop.common import CONFIG_FILE, PLUGIN_ROOT, ROOT
 
+# Edit のルールはファイルを書き換えるすべてのツール（Write を含む）に効く
 DENY = [
     "Bash(best-loop approve:*)",
-    "Bash(*best-loop approve:*)",
+    "Bash(*best-loop approve*)",
     "Edit(**/approval.json)",
-    "Write(**/approval.json)",
     "Edit(**/waivers.json)",
-    "Write(**/waivers.json)",
 ]
 IGNORE = [".loop/", "logs/"]
 

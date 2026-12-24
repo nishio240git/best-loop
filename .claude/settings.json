@@ -14,11 +14,9 @@
   "permissions": {
     "deny": [
       "Bash(best-loop approve:*)",
-      "Bash(*best-loop approve:*)",
+      "Bash(*best-loop approve*)",
       "Edit(**/approval.json)",
-      "Write(**/approval.json)",
-      "Edit(**/waivers.json)",
-      "Write(**/waivers.json)"
+      "Edit(**/waivers.json)"
     ]
   }
 }
