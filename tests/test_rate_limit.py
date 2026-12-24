@@ -71,7 +71,7 @@ class TestRateLimitReset(unittest.TestCase):
         rl = RateLimiter(rate=1.0, initial=5.0)
         self.assertEqual(rl.update(5.0, 0.01), 5.0)
 
-    def test_initial_rejects_non_finite(self):  # レビュー R1-safety-1
+    def test_initial_rejects_non_finite(self):  # FR-009（レビュー R1-safety-1）
         for bad in (math.nan, math.inf, -math.inf):
             with self.subTest(initial=bad), self.assertRaises(ValueError):
                 RateLimiter(rate=1.0, initial=bad)
