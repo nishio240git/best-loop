@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["perspective", "summary", "findings"],
+  "properties": {
+    "perspective": {"type": "string"},
+    "summary": {"type": "string", "description": "観点から見た総評を1〜2文"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "title", "evidence"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocker", "major", "minor", "nit"]},
+          "file": {"type": "string", "description": "リポジトリ直下からの相対パス"},
+          "line": {"type": "integer"},
+          "title": {"type": "string", "description": "指摘を1行で"},
+          "evidence": {"type": "string", "description": "再現する入力・手順、または違反している仕様の行。blocker/major では必須"},
+          "suggestion": {"type": "string"}
+        }
+      }
+    }
+  }
+}

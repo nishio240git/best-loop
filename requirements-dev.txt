@@ -1,0 +1,4 @@
+# パイプラインの機械チェックで使う開発用ツール（プロジェクト用の仮想環境に入れる）
+#   python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
+ruff>=0.15
+mypy>=1.18
