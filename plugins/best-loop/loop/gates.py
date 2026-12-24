@@ -10,7 +10,8 @@
              [{"name", "type": "unittest", "dirs", "top"}]  Python の unittest。承認時から落ちていたものは対象外
              "run" の中の {changed:*.py} は、base から変わったファイルのうち合うものに置き換わる
   protect  : {"frozen": [...], "append_only": [...]} 承認後に変えてはいけないファイル／行を消してはいけないファイル
-  score    : {"run", "file", "thresholds"}           成績を測って記録する。しきい値があれば合否にも使う
+  score    : {"run", "file", "thresholds", "in_gates"}  成績を測って記録する。しきい値があれば合否にも使う。
+             "in_gates": false なら Stop hook では測らず、承認時とレビューの前に記録だけする
 
 組み込み: 仕様が承認後に変わっていないか（spec-intact）、フェーズのタスクがすべて [x] か（phase-done）。
 

@@ -79,7 +79,7 @@ best-loop run specs/001-xxx
 | `gates` | 機械チェックの並び。`{"name", "run", "timeout", "stop_on_fail", "hint"}` はシェルで実行し、終了コード 0 で合格。`run` の `{changed:*.py}` は承認時点から変わったファイルに置き換わる（なければ省略）。`{"type": "unittest", "dirs", "top"}` は Python の unittest（承認時から落ちていたテストは対象外） |
 | `protect.frozen` | 承認後に変えてはいけないファイル（評価スクリプト、参照実装など）。`.best-loop/` と `.claude/settings.json` は常に含まれる |
 | `protect.append_only` | 承認時点の行を消してはいけないファイル（テスト） |
-| `score` | 成績。`run` で測り、`file`（なければ標準出力の最後の行）の JSON を `.loop/<feature>/scores.jsonl` に記録する。`show` は表示する項目、`thresholds` は合否（`{"key": {"min": x}}`・`{"max": x}`・`{"equals": v}`）。仕様のディレクトリに `score-target.json` を置くと、そのしきい値が重なる（仕様と一緒に承認される） |
+| `score` | 成績。`run` で測り、`file`（なければ標準出力の最後の行）の JSON を `.loop/<feature>/scores.jsonl` に記録する。`show` は表示する項目。`thresholds` を書くと合否にも使う（`{"key": {"min": x}}`・`{"max": x}`・`{"equals": v}`。仕様のディレクトリの `score-target.json` が重なる）。`"in_gates": false` にすると Stop hook では測らず、承認時とレビューの前に記録だけする（成績を目的にせず、結果として見たいとき） |
 | `review` | `perspectives`（観点）、`max_rounds`（上限）、`context`（レビュー役に必ず読ませるファイル） |
 | `python` | unittest ゲートで使う Python（既定はプロジェクトの `.venv`、なければ best-loop を動かしている Python） |
 

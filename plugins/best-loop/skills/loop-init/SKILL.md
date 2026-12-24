@@ -16,7 +16,7 @@ disable-model-invocation: true
      - Python の unittest で「承認時から落ちていたテストは対象外」にしたいなら `{"type": "unittest", "dirs": [...]}`
    - `protect.frozen`: 承認後にエージェントが変えてはいけないファイル（評価用のスクリプト、参照実装、ベンチの入力など）。`dir/` でその下すべて
    - `protect.append_only`: 行を消してはいけないファイル（テスト）
-   - `score`（任意）: 成績を測るコマンド `run` と、結果の JSON の場所 `file`。表示する項目 `show`、合否に使う `thresholds`（例 `{"speedup_p99": {"min": 1.5}}`）。仕様ごとの目標は仕様のディレクトリの `score-target.json` に書くと、承認の対象になる
+   - `score`（任意）: 成績を測るコマンド `run` と、結果の JSON の場所 `file`、表示する項目 `show`。結果として記録するだけなら `"in_gates": false`。合否にも使うときだけ `thresholds`（例 `{"speedup_p99": {"min": 1.5}}`）を書き、仕様ごとの目標は仕様のディレクトリの `score-target.json` に置く（承認の対象になる）
    - `review.context`: レビュー役に必ず読ませたいファイル（ベンチの説明など）
 3. `best-loop gates` を実行して、今の状態で全部通るか（通らないなら何が落ちるか）を確かめ、結果を人に見せる
 4. Spec Kit が入っていなければ `specify init --here --integration claude` を勧める（実行は人の了承を得てから）

@@ -131,8 +131,19 @@ def cmd_prepare_round(args: argparse.Namespace) -> int:
         patch += proc.stdout
     (rd / "diff.patch").write_text(patch, encoding="utf-8")
     # レビュー役に読ませる参考資料（設定の review.context と最新の成績）
-    _, _, context = review_settings(load_config())
+    config = load_config()
+    _, _, context = review_settings(config)
     lines = [f"- {c}" for c in context]
+    score = config.get("score") or {}
+    if score.get("run") and not score.get("in_gates", True):
+        # 成績を合否に使わない設定でも、レビューの前に測って記録だけはする
+        from loop.gates import record_score, run_score
+
+        data, err = run_score(config)
+        if data is not None:
+            record_score(data, spec_dir.name)
+        else:
+            lines.append(f"- （成績を測れませんでした: {err.splitlines()[0]}）")
     last = feature_dir(spec_dir.name) / "score-last.json"
     if last.exists():
         lines.append(f"- {last.relative_to(ROOT)}（最新の成績）")
