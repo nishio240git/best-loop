@@ -116,6 +116,11 @@ class TestJudge(unittest.TestCase):
         self.assertEqual(decision, ESCALATE)
         self.assertIn("減らない", reasons[0])
 
+    def test_zero_before_is_not_counted_as_not_decreasing(self):
+        # PASS（0件）のあとにレビューをやり直して重大が出ても、「減らない」とはみなさない
+        (decision, _), _ = run([f()], history=[0, 1], round_no=3, max_rounds=5)
+        self.assertEqual(decision, FIX)
+
     def test_new_issue_in_later_round_is_fixable(self):
         prev = {
             "blocking": [

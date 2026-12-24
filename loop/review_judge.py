@@ -171,7 +171,7 @@ def judge(
     if reasons:
         return ESCALATE, reasons
     counts = [*history_counts, len(blocking)]
-    if len(counts) >= 3 and counts[-1] >= counts[-2] >= counts[-3]:
+    if len(counts) >= 3 and counts[-3] > 0 and counts[-1] >= counts[-2] >= counts[-3]:
         return ESCALATE, [f"減らない: 重大指摘の数が {counts[-3:]} と減っていない"]
     if round_no >= max_rounds:
         return ESCALATE, [f"上限: {max_rounds} ラウンド目でも重大指摘が {len(blocking)} 件残った"]

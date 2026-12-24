@@ -10,11 +10,11 @@
 
 ### Tests for User Story 1
 
-- [ ] T001 [US1] US1 の受け入れシナリオ1〜4と FR-006 のテストを tests/test_rate_limit.py に書く
+- [x] T001 [US1] US1 の受け入れシナリオ1〜4と FR-006 のテストを tests/test_rate_limit.py に書く
 
 ### Implementation for User Story 1
 
-- [ ] T002 [US1] loopdemo/rate_limit.py に RateLimiter（FR-001〜003、FR-006、FR-008）を実装する
+- [x] T002 [US1] loopdemo/rate_limit.py に RateLimiter（FR-001〜003、FR-006、FR-008）を実装する
 
 **Checkpoint**: US1 のテストがすべて通る
 
@@ -22,17 +22,17 @@
 
 ### Tests for User Story 2
 
-- [ ] T003 [US2] US2 の受け入れシナリオ1〜3のテストを tests/test_rate_limit.py に足す
+- [x] T003 [US2] US2 の受け入れシナリオ1〜3のテストを tests/test_rate_limit.py に足す
 
 ### Implementation for User Story 2
 
-- [ ] T004 [US2] update に FR-004・FR-005 の異常入力の扱いと last_fault を実装する
+- [x] T004 [US2] update に FR-004・FR-005 の異常入力の扱いと last_fault を実装する
 
 **Checkpoint**: US1・US2 のテストがすべて通る
 
 ## Phase 3: User Story 3 - 初期値とリセット (Priority: P3)
 
-- [ ] T005 [US3] US3 の受け入れシナリオと reset の Edge Case のテストを足す
-- [ ] T006 [US3] reset（FR-007）を実装する
+- [x] T005 [US3] US3 の受け入れシナリオと reset の Edge Case のテストを足す
+- [x] T006 [US3] reset（FR-007）を実装する
 
 **Checkpoint**: すべてのテストが通る
