@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements-dev.txt lizard
       - name: ruff（今の設定）
         run: python -m ruff check .
       - name: ruff format（題材のわざとバグ入り control.py は除く）
@@ -71,9 +71,8 @@ jobs:
           path: quality-report.json
 
   strict-preview:
-    # 厳しい設定を今のコードに当てたらどうなるかを見るだけ（落ちても CI は赤にしない）
+    # 厳しい設定を今のコードに当てたらどうなるかを見るだけ（件数を出し、CI は赤にしない）
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -81,6 +80,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - name: ruff の追加規則（プラグイン本体）
+        continue-on-error: true
         run: python -m ruff check plugins --config plugins/best-loop/templates/quality/ruff-strict.toml --statistics
       - name: mypy --strict（プラグイン本体）
+        continue-on-error: true
         run: python -m mypy --strict plugins/best-loop/loop
