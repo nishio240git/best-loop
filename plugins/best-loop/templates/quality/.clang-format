@@ -1,0 +1,6 @@
+# best-loop の C++ 整形案。整形の議論をレビューから外すためのもの。
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+DerivePointerAlignment: false
+PointerAlignment: Left

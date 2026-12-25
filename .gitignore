@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .loop/
 .venv/
+.coverage
+.bl-cov.json
+coverage.xml
