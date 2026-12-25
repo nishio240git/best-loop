@@ -1,0 +1,86 @@
+# best-loop 自身の CI（機械チェックだけ。LLM のレビューは手元のループで回す）
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: ruff（今の設定）
+        run: python -m ruff check .
+      - name: ruff format（題材のわざとバグ入り control.py は除く）
+        run: python -m ruff format --check plugins eval loopdemo/rate_limit.py tests/test_rate_limit.py
+      - name: mypy（今の設定）
+        run: python -m mypy
+      - name: 評価器は厳しい設定で（ruff の追加規則と mypy --strict）
+        run: |
+          python -m ruff check eval --config plugins/best-loop/templates/quality/ruff-strict.toml
+          cd eval && python -m mypy --strict quality tests
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements-dev.txt coverage lizard
+      - name: git の名前（評価器のテストが一時リポジトリにコミットする）
+        run: |
+          git config --global user.email ci@example.invalid
+          git config --global user.name ci
+      - name: プラグインのテスト（カバレッジつき）
+        working-directory: plugins/best-loop
+        run: |
+          python -m coverage run --branch --source=loop -m unittest discover -s tests -t .
+          python -m coverage report
+      - name: 題材のテスト（rate_limit。control.py は /goal の練習用にわざと落ちる）
+        run: python -m unittest tests.test_rate_limit
+      - name: 評価器のテスト
+        working-directory: eval
+        run: python -m unittest discover -s tests -t .
+      - name: 評価器を題材 001-rate-limiter に当てる（動くことの確認）
+        working-directory: eval
+        run: |
+          python -m quality.run --repo .. --base 726e9ae --src 'loopdemo/*.py' \
+            --tests 'tests/test_rate_limit.py' --py-tests tests.test_rate_limit \
+            --mutation-test-cmd "python -m unittest tests.test_rate_limit" \
+            --out ../quality-report.json
+          python -c "import json; d=json.load(open('../quality-report.json')); print(json.dumps({k: d[k] for k in ('complexity','tests','coverage','mutation')}, ensure_ascii=False, indent=1))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quality-report-py${{ matrix.python-version }}
+          path: quality-report.json
+
+  strict-preview:
+    # 厳しい設定を今のコードに当てたらどうなるかを見るだけ（落ちても CI は赤にしない）
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: ruff の追加規則（プラグイン本体）
+        run: python -m ruff check plugins --config plugins/best-loop/templates/quality/ruff-strict.toml --statistics
+      - name: mypy --strict（プラグイン本体）
+        run: python -m mypy --strict plugins/best-loop/loop

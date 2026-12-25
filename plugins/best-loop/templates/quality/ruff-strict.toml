@@ -1,0 +1,19 @@
+# best-loop の Python 品質ゲート案。pyproject.toml の [tool.ruff.lint] に写して使う。
+# 承認時点から変わったファイルだけに当てる（.best-loop/config.json の {changed:*.py}）。
+[lint]
+select = [
+  "E", "W", "F", "I", "B", "UP", "N", "C4", "SIM", "RET", "PTH", "PL", "RUF",
+  "S", "BLE", "C90", "ANN", "T20", "ERA", "PERF", "PIE",
+]
+# E501: 行の長さは formatter に任せる
+# RUF001-003: 全角の句読点・かっこを誤検出する（日本語のコメントと文字列）
+# S603/S607: subprocess を引数リストで呼ぶのは許す（shell=True は S602 で止まる）
+ignore = ["E501", "RUF001", "RUF002", "RUF003", "S603", "S607"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.per-file-ignores]
+# テストは assert・魔法の数・型注釈なしを許す
+"tests/**" = ["S101", "PLR2004", "ANN"]
+"**/tests/**" = ["S101", "PLR2004", "ANN"]

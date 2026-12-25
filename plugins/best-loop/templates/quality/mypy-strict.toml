@@ -1,0 +1,4 @@
+# best-loop の型チェック案。pyproject.toml の [tool.mypy] に写して使う。
+[mypy]
+strict = true
+warn_unreachable = true

@@ -1,0 +1,61 @@
+{
+  "_comment": "best-loop の厳しいゲートの例（案）。C++ と Python のどちらも、承認時点から変えた行・ファイルだけに当てる。CI からも同じ設定を best-loop gates --base で回す。評価器（eval/quality）はここに入れない：ゲートと評価の物差しを同じにしないため。",
+  "gates": [
+    {
+      "name": "build",
+      "run": "cmake --build build -j",
+      "timeout": 900,
+      "stop_on_fail": true
+    },
+    {
+      "name": "ruff",
+      "run": "python3 -m ruff check {changed:*.py}"
+    },
+    {
+      "name": "ruff-format",
+      "run": "python3 -m ruff format --check {changed:*.py}"
+    },
+    {
+      "name": "mypy",
+      "run": "python3 -m mypy --strict {changed:*.py}"
+    },
+    {
+      "name": "clang-format",
+      "run": "test -z \"$(git clang-format --quiet --diff \"$BEST_LOOP_BASE\" -- '*.cpp' '*.h' '*.hpp')\"",
+      "hint": "変えた行の整形がずれています。git clang-format \"$BEST_LOOP_BASE\" で直せます"
+    },
+    {
+      "name": "clang-tidy",
+      "run": "out=$(git diff -U0 \"$BEST_LOOP_BASE\" -- '*.cpp' '*.h' '*.hpp' | clang-tidy-diff -p1 -path build -quiet 2>&1); echo \"$out\"; ! echo \"$out\" | grep -q \"warning:\"",
+      "timeout": 900,
+      "hint": "変えた行に clang-tidy の警告があります"
+    },
+    {
+      "name": "tests",
+      "type": "unittest",
+      "dirs": [
+        "tests"
+      ]
+    }
+  ],
+  "protect": {
+    "frozen": [
+      ".clang-tidy",
+      ".clang-format",
+      "pyproject.toml",
+      "CMakeLists.txt"
+    ],
+    "append_only": [
+      "tests/"
+    ]
+  },
+  "review": {
+    "perspectives": [
+      "spec",
+      "safety",
+      "realtime",
+      "maintainability"
+    ],
+    "max_rounds": 3
+  }
+}

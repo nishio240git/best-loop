@@ -3,6 +3,7 @@
   best-loop gates                # .loop/state.json のフィーチャーで全ゲート
   best-loop gates --phase "Phase 2"
   best-loop gates --baseline     # unittest ゲートでいま落ちているテスト ID を JSON で出す（承認時に使う）
+  best-loop gates --base origin/main   # 仕様なしで、origin/main から変わったファイルに当てる（CI 用）
 
 何を回すかはプロジェクトの .best-loop/config.json に書く（例は templates/config.json）:
 
@@ -327,11 +328,24 @@ def gate_phase_done(spec_dir: Path, phase_key: str) -> Gate:
 # ---- まとめ ---------------------------------------------------------------
 
 
-def run_gates(config: dict[str, Any], spec_dir: Path | None, phase: str | None) -> list[Gate]:
+def run_gates(
+    config: dict[str, Any],
+    spec_dir: Path | None,
+    phase: str | None,
+    base_ref: str | None = None,
+) -> list[Gate]:
+    """ゲートを順に回す。
+
+    base_ref は仕様がないとき（CI など）の比べる起点。{changed:...} と BEST_LOOP_BASE に使う。
+    仕様があるときは承認時点のコミットが起点になり、base_ref は使わない。
+    """
     gates: list[Gate] = []
     base: str | None = None
     known: set[str] = set()
     env_extra = {"BEST_LOOP_PROJECT": str(ROOT)}
+    if spec_dir is None and base_ref:
+        base = git("rev-parse", base_ref).strip()
+        env_extra["BEST_LOOP_BASE"] = base
     if spec_dir is not None:
         approval = read_json(spec_dir / APPROVAL_NAME)
         base = approval_commit(spec_dir)
@@ -382,6 +396,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spec-dir", help="specs/NNN-xxx（省略時は .loop/state.json）")
     ap.add_argument("--phase", help="このフェーズのタスクがすべて [x] かも確かめる")
     ap.add_argument(
+        "--base",
+        help="仕様なしで回すとき（CI など）の比べる起点。例: origin/main。{changed:...} の対象になる",
+    )
+    ap.add_argument(
         "--baseline",
         action="store_true",
         help="unittest ゲートで落ちているテスト ID を JSON で出す",
@@ -410,7 +428,12 @@ def main(argv: list[str] | None = None) -> int:
     spec_dir = resolve_spec_dir(raw) if raw else None
     phase = args.phase or state.get("phase")
 
-    gates = run_gates(config, spec_dir, phase)
+    if spec_dir is not None and args.base:
+        print(
+            "--base は仕様なしで回すときだけ使えます（仕様があれば承認時点が起点）", file=sys.stderr
+        )
+        return 2
+    gates = run_gates(config, spec_dir, phase, base_ref=args.base)
     ok = all(g.ok for g in gates)
     text = report(gates)
     if spec_dir is not None:
