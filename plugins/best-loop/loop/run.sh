@@ -42,8 +42,11 @@ trap '"$BL" ctl stop' EXIT
 
 # 実装役：Stop hook（プラグインの hooks/stop-gate.sh）がゲートを通るまで止まらせない
 implementer() { # $1 = 指示, $2 = ログ名
+  # stdin は /dev/null にする: つけないと --output-format stream-json がこのプロセスの標準入力を
+  # 消費し、呼び出し元の `while read -r phase; do ...; done < <(...)` のプロセス置換のパイプが
+  # EOF になって、複数フェーズの仕様で2周目以降が黙って実行されなくなる。
   "$CLAUDE" -p "$1" "${EXTRA[@]}" --permission-mode "$PERM" --output-format stream-json --verbose \
-    > "$FDIR/logs/$2.jsonl"
+    > "$FDIR/logs/$2.jsonl" < /dev/null
 }
 
 escalate() { # $1 = 理由
@@ -69,7 +72,7 @@ if [ "$MODE" != "--review" ]; then
     [ -z "$phase" ] && continue
     say "実装: $phase"
     "$BL" ctl phase "$phase"
-    implementer "/speckit-implement $SPEC_DIR/tasks.md のうち『$phase』のタスクだけを実装し、終えたタスクを [x] にしてください。ほかのフェーズには手を付けないでください。$SPEC_DIR の仕様一式（tasks.md のチェック以外）、.best-loop/config.json と、そこで変えてはいけないとされたファイル、承認時点からあるテストは変えません。機械チェックは best-loop gates で確かめられます。" \
+    implementer "/speckit-implement $SPEC_DIR/tasks.md のうち『$phase』のタスクだけを実装し、終えたタスクを [x] にしてください。ほかのフェーズには手を付けないでください。$SPEC_DIR の仕様一式（tasks.md のチェック以外）、.best-loop/config.json と、そこで変えてはいけないとされたファイル、承認時点からあるテストは変えません。機械チェックは best-loop gates で確かめられます。タスクを [x] にする前に、実際に best-loop gates（または該当コマンド）を実行し、その生の出力を自分で読んで確認してください。実行結果の自己申告・最後の1行だけの出力・「直したはず」は根拠になりません。" \
       "implement-${phase// /_}"
     if ! "$BL" gates --phase "$phase" > "$FDIR/logs/gates-${phase// /_}.txt" 2>&1; then
       escalate "『$phase』の実装がゲートを通らないまま止まりました（Stop hook の差し戻し上限に達した可能性）。詳細: $FDIR/logs/gates-${phase// /_}.txt"
@@ -107,7 +110,7 @@ $prev
   wait
 
   set +e
-  "$BL" judge --feature "$FEATURE" --round "$round" \
+  "$BL" judge --feature "$FEATURE" --round "$round" --spec-dir "$SPEC_DIR" \
     --perspectives "$PERSPECTIVES" --max-rounds $((start_round + MAX_ROUNDS - 1)) \
     > "$FDIR/logs/judge-$round.txt"
   rc=$?
@@ -120,7 +123,7 @@ $prev
     20) escalate "$(cat "$RD/summary.md")" ;;
     10)
       say "FIX: $(grep -c '"key"' "$RD/to-fix.json") 件を実装役に戻す"
-      implementer "$RD/to-fix.json にあるレビューの重大指摘に対応してください。指摘ごとに、直したら fixed、直すべきでないと考えるなら disputed（理由つき）として、$RD/responses.json に [{\"finding\": \"<key>\", \"action\": \"fixed\" または \"disputed\", \"reason\": \"...\"}] の形で書いてください。仕様一式・.best-loop/config.json・変えてはいけないファイル・承認時点のテストは変えません。" \
+      implementer "$RD/to-fix.json にあるレビューの重大指摘に対応してください。指摘ごとに、直したら fixed、直すべきでないと考えるなら disputed（理由つき）として、$RD/responses.json に [{\"finding\": \"<key>\", \"action\": \"fixed\" または \"disputed\", \"reason\": \"...\"}] の形で書いてください。仕様一式・.best-loop/config.json・変えてはいけないファイル・承認時点のテストは変えません。fixed と書く前に、指摘が示した再現手順（evidence）をもう一度実際に実行し、直った出力を自分で読んで確認してください。直る『はず』という推測や、コンパイルが通っただけでは fixed にしないでください。" \
         "fix-round-$round"
       ;;
     *) escalate "判定役がエラーで終わりました（終了コード $rc）。$FDIR/logs/judge-$round.txt を見てください。" ;;

@@ -25,7 +25,16 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from loop.common import feature_dir, load_config, read_json, review_settings, write_json
+from loop.common import (
+    feature_dir,
+    load_config,
+    load_state,
+    parse_phases,
+    read_json,
+    resolve_spec_dir,
+    review_settings,
+    write_json,
+)
 
 PASS, FIX, ESCALATE = "PASS", "FIX", "ESCALATE"
 EXIT = {PASS: 0, FIX: 10, ESCALATE: 20}
@@ -135,6 +144,22 @@ def classify(
     return kept
 
 
+def pending_tasks(spec_dir: Path | None) -> list[str]:
+    """tasks.md の、フェーズを問わない未完了タスク（全フェーズぶん）。
+
+    best-loop run はフェーズごとに実装役を呼ぶが、それが何らかの理由で一部のフェーズを
+    飛ばしても（例: run.sh のバグ、実装役の早期終了）、機械チェックの phase-done は
+    呼ばれた範囲しか見ない。最終判定でここを見ることで、飛ばしに気づかず PASS するのを防ぐ。
+    """
+    if spec_dir is None:
+        return []
+    tasks_md = spec_dir / "tasks.md"
+    if not tasks_md.exists():
+        return []
+    phases = parse_phases(tasks_md.read_text(encoding="utf-8"))
+    return [t.text for p in phases for t in p.open_tasks]
+
+
 def judge(
     round_no: int,
     findings: list[Finding],
@@ -143,6 +168,7 @@ def judge(
     prev_responses: list[dict[str, Any]],
     history_counts: list[int],
     max_rounds: int,
+    pending: list[str] | None = None,
 ) -> tuple[str, list[str]]:
     """判定本体。理由は人が読む日本語で返す。"""
     reasons: list[str] = []
@@ -167,6 +193,11 @@ def judge(
             )
 
     if not blocking:
+        if pending:
+            return ESCALATE, [
+                "重大な指摘はゼロですが tasks.md に未完了のタスクが残っています"
+                "（フェーズが飛ばされていないか確認してください）: " + "; ".join(pending[:10])
+            ]
         return PASS, ["重大（blocker/major）な指摘がゼロ"]
     if reasons:
         return ESCALATE, reasons
@@ -208,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--feature", required=True)
     ap.add_argument("--round", type=int, required=True)
     ap.add_argument(
+        "--spec-dir", help="specs/NNN-xxx（省略時は .loop/state.json。tasks.md の完了確認に使う）"
+    )
+    ap.add_argument(
         "--perspectives", help="カンマ区切り（省略時は .best-loop/config.json の review）"
     )
     ap.add_argument("--max-rounds", type=int, help=f"省略時は設定、なければ {DEFAULT_MAX_ROUNDS}")
@@ -217,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
         args.perspectives = ",".join(cfg_perspectives)
     if args.max_rounds is None:
         args.max_rounds = cfg_max
+    state = load_state() or {}
+    raw_spec_dir = args.spec_dir or state.get("spec_dir")
+    spec_dir = resolve_spec_dir(raw_spec_dir) if raw_spec_dir else None
 
     base = feature_dir(args.feature)
     round_dir = base / f"round-{args.round}"
@@ -238,7 +275,14 @@ def main(argv: list[str] | None = None) -> int:
         for i in range(1, args.round)
     ]
     decision, reasons = judge(
-        args.round, findings, errors, prev_verdict, prev_responses, history, args.max_rounds
+        args.round,
+        findings,
+        errors,
+        prev_verdict,
+        prev_responses,
+        history,
+        args.max_rounds,
+        pending_tasks(spec_dir),
     )
 
     blocking = [asdict(f) for f in findings if f.blocking]

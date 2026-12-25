@@ -27,6 +27,7 @@ if __package__ in (None, ""):
 
 from loop.common import (
     APPROVAL_NAME,
+    BUILTIN_FROZEN,
     ROOT,
     STATE_FILE,
     approval_commit,
@@ -41,6 +42,7 @@ from loop.common import (
     review_settings,
     write_json,
 )
+from loop.gates import gate_frozen
 
 
 def _spec_dir(state: dict[str, Any] | None = None) -> Path:
@@ -51,11 +53,20 @@ def _spec_dir(state: dict[str, Any] | None = None) -> Path:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    load_config()  # 設定がなければここで止める
+    config = load_config()  # 設定がなければここで止める
     spec_dir = resolve_spec_dir(args.spec_dir)
-    if not (spec_dir / APPROVAL_NAME).exists() or approval_commit(spec_dir) is None:
+    base = approval_commit(spec_dir) if (spec_dir / APPROVAL_NAME).exists() else None
+    if base is None:
         print(
             f"{spec_dir.relative_to(ROOT)} は承認されていません。人が best-loop approve で承認してください。"
+        )
+        return 1
+    protect = config.get("protect") or {}
+    frozen = gate_frozen([*BUILTIN_FROZEN, *protect.get("frozen", [])], base)
+    if not frozen.ok:
+        print(
+            "開始できません。frozen なファイルが承認時点からすでに変わっています"
+            "（ループの前に人が元に戻すか、変更ごと承認し直してください）:\n" + frozen.detail
         )
         return 1
     write_json(
