@@ -22,6 +22,10 @@ best-loop ctl start $ARGUMENTS
 
 「承認されていません」と出たら、ここで止めて人に `best-loop approve $ARGUMENTS` を頼みます。自分で承認してはいけません。
 
+「承認時点から変わっているファイルがあります」と出たら、ここで止めて人に伝えます（別の仕様の変更がレビューに混ざるため）。
+自分でコミットしたり、変更を戻したり、`LOOP_DIRTY_START=exclude` を付けたりしてはいけません。どうするかは人が決めます。
+前回の実行の続きなら `best-loop ctl start $ARGUMENTS --resume` です。
+
 ## 1. フェーズごとに実装する
 
 ```bash
@@ -54,6 +58,8 @@ best-loop ctl phases --open
 
 - **PASS**: `best-loop ctl pr-body` で PR 本文を作り、場所を伝えて終わる。PR は人の確認のあと作る
 - **FIX**: `round-N/to-fix.json` の指摘に対応する。直したら `fixed`、直すべきでないと考えたら理由つきで `disputed` として `round-N/responses.json` に `[{"finding": "<key>", "action": "fixed|disputed", "reason": "..."}]` を書く。ゲートを通してから 2 に戻る
+- **REBUILD**: 修理をやめて作り直す。`best-loop ctl rebuild --round N` で実装を承認時点に戻し（前の試みは `.loop/<feature>/attempts/` に残る）、`round-N/rebuild.md` を読んでから 1 に戻ってフェーズの実装をやり直す。前の実装をそのまま戻してはいけない
+- FIX のとき、実装役への指摘は `round-N/to-fix.md`（場所と直し方つき）が読みやすい。レビュー役が同じ指摘に付けた `check` は、判定役が機械チェックに昇格すると `best-loop gates` に `learned-*` として出る
 - **ESCALATE**: そこで止め、summary の理由を人に伝える。人が `.loop/<feature>/waivers.json` で指摘を受け入れるか、方針を決めるまで再開しない
 
 最後に `best-loop ctl stop` を実行します。

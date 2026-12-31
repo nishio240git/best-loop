@@ -1,0 +1,47 @@
+diff --git a/bench/go2_tasks/candidate/go2_task_candidate.cpp b/bench/go2_tasks/candidate/go2_task_candidate.cpp
+index e2a15ed..f3dfabc 100644
+--- a/bench/go2_tasks/candidate/go2_task_candidate.cpp
++++ b/bench/go2_tasks/candidate/go2_task_candidate.cpp
+@@ -4,7 +4,6 @@
+ // 戻して止まる。
+ // GO2_TASK_TURN: yaw_rad が目標角度（turn_deg）に近づくまで ang_z で回り、しきい値未満に
+ // なったら指令をやめて止まる（CHAMP 側の惰性収束を見込み、ぴったり手前でやめる）。
+-// GO2_TASK_PUSH_RECOVERY: 反応ロジックはなく、forward_mps で前進を出し続けるだけ。
+ #include "go2_task_api.h"
+ 
+ #include <cmath>
+@@ -55,10 +54,6 @@ void go2_task_step(void *controller, const go2_task_sensor_t *sensor, go2_task_c
+     if (std::fabs(remaining_rad) >= kTurnStopToleranceRad) {
+       cmd_out->ang_z = std::copysign(kTurnAngularVelocityRadS, remaining_rad);
+     }
+-  } else if (ctl->params.task_id == GO2_TASK_PUSH_RECOVERY) {
+-    // forward_mps が非有限（NaN/Inf）だと lin_x にそのまま伝播してしまうため、安全側
+-    // （指令ゼロ）に倒す。
+-    cmd_out->lin_x = std::isfinite(ctl->params.forward_mps) ? ctl->params.forward_mps : 0.0f;
+   }
+   // duration_s を過ぎたら（WALK_SPEED）、しきい値未満に近づいたら（TURN）、あるいはそれ以外の
+   // task_id では、該当する指令成分は 0 のまま。
+diff --git a/specs/004-go2-push-recovery/tasks.md b/specs/004-go2-push-recovery/tasks.md
+index 40c6b43..5f152a4 100644
+--- a/specs/004-go2-push-recovery/tasks.md
++++ b/specs/004-go2-push-recovery/tasks.md
+@@ -9,14 +9,14 @@
+ **Goal**: `task_id == GO2_TASK_PUSH_RECOVERY` で、横からの力積を受けても転ばず歩き続ける。
+ **Independent Test**: 受け入れシナリオ US1-1〜4
+ 
+-- [x] T001 [US1] `bench/go2_tasks/candidate/go2_task_candidate.cpp` に
++- [ ] T001 [US1] `bench/go2_tasks/candidate/go2_task_candidate.cpp` に
+       `GO2_TASK_PUSH_RECOVERY` の分岐を実装する（まず `forward_mps` を出し続けるだけで
+       `make check TASK=push-recovery` を試す）
+-- [x] T002 [US1] `make check TASK=push-recovery` が通らない場合、センサ値（傾き・横のずれ）を
++- [ ] T002 [US1] `make check TASK=push-recovery` が通らない場合、センサ値（傾き・横のずれ）を
+       使って反応するロジックを足す
+-- [x] T003 [US1] `make -C bench/go2_tasks check TASK=push-recovery` を通す（build → check）
+-- [x] T004 [US1] `make -C bench/go2_tasks check TASK=walk-speed` と
++- [ ] T003 [US1] `make -C bench/go2_tasks check TASK=push-recovery` を通す（build → check）
++- [ ] T004 [US1] `make -C bench/go2_tasks check TASK=walk-speed` と
+       `make -C bench/go2_tasks check TASK=turn` が002・003から引き続き通ることを確かめる
+-- [x] T005 [US1] `go2_task_step` に動的メモリ確保・I/O・ロック・sleep がないことを確かめる
++- [ ] T005 [US1] `go2_task_step` に動的メモリ確保・I/O・ロック・sleep がないことを確かめる
+ 
+ **Checkpoint**: `best-loop gates` がすべて OK

@@ -1,0 +1,24 @@
+# best-loop の C++ 品質ゲート案（変更行だけに clang-tidy-diff で当てる）。
+# 外しているもの: 好みの問題（trailing return、識別子の長さ）、重複する magic-numbers の片方、
+# 固定長の脚の配列で誤検出が多い constant-array-index、ヘッダの整理（include-cleaner）。
+Checks: >
+  -*,
+  bugprone-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  misc-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -misc-include-cleaner
+WarningsAsErrors: >
+  bugprone-*,
+  performance-*
+CheckOptions:
+  - key: readability-function-cognitive-complexity.Threshold
+    value: 25
+  - key: readability-function-cognitive-complexity.IgnoreMacros
+    value: true

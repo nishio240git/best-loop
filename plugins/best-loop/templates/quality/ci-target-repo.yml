@@ -1,0 +1,37 @@
+# 差し込む側のリポジトリ（例: unitree-playground）に置く CI の案。
+# .best-loop/config.json のゲートをそのまま回す（ゲートと CI で同じコマンドを2か所に書かない）。
+# best-loop は別リポジトリなので、決まったコミットで取ってくる。
+name: best-loop-gates
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: nishio240git/best-loop
+          ref: plugin            # 実際に使うときはコミットに固定する
+          path: .ci/best-loop
+          token: ${{ secrets.BEST_LOOP_READ_TOKEN }}  # best-loop が private の場合だけ
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 道具
+        run: |
+          sudo apt-get update && sudo apt-get install -y cmake clang-tidy clang-format
+          pip install ruff mypy mujoco numpy
+      - name: ゲート（PR の起点から変わったものに当てる）
+        run: |
+          .ci/best-loop/plugins/best-loop/bin/best-loop gates --base "origin/${{ github.base_ref }}"

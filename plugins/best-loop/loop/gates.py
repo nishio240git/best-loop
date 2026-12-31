@@ -3,6 +3,7 @@
   best-loop gates                # .loop/state.json のフィーチャーで全ゲート
   best-loop gates --phase "Phase 2"
   best-loop gates --baseline     # unittest ゲートでいま落ちているテスト ID を JSON で出す（承認時に使う）
+  best-loop gates --base origin/main   # 仕様なしで、origin/main から変わったファイルに当てる（CI 用）
 
 何を回すかはプロジェクトの .best-loop/config.json に書く（例は templates/config.json）:
 
@@ -14,6 +15,8 @@
              "in_gates": false なら Stop hook では測らず、承認時とレビューの前に記録だけする
 
 組み込み: 仕様が承認後に変わっていないか（spec-intact）、フェーズのタスクがすべて [x] か（phase-done）。
+学んだチェック: レビューで同じ重大指摘が続いたとき、判定役が指摘の check を
+  .loop/<feature>/learned-checks.json に足す。仕様の実行中はそれも毎回回す（learned-*）。
 
 終了コード: 0 = 全ゲート通過 / 2 = どれかが落ちた（理由は stderr。Stop hook ではそのまま Claude に渡る）
 """
@@ -37,6 +40,7 @@ if __package__ in (None, ""):
 from loop.common import (
     APPROVAL_NAME,
     BUILTIN_FROZEN,
+    LEARNED_CHECKS_NAME,
     PLUGIN_ROOT,
     ROOT,
     ConfigError,
@@ -47,6 +51,7 @@ from loop.common import (
     git,
     load_config,
     load_state,
+    loop_policy,
     match_any,
     normalize_checkboxes,
     parse_phases,
@@ -201,6 +206,30 @@ def gate_append_only(patterns: list[str], base: str) -> Gate:
     return Gate("append-only", True)
 
 
+def learned_gates(
+    config: dict[str, Any], spec_dir: Path, base: str | None, env_extra: dict[str, str]
+) -> list[Gate]:
+    """判定役がレビューの指摘から昇格させた機械チェック（.loop/<feature>/learned-checks.json）。"""
+    if not loop_policy(config).learned_checks:
+        return []
+    learned = read_json(feature_dir(spec_dir.name) / LEARNED_CHECKS_NAME, default=[]) or []
+    out = []
+    for c in learned if isinstance(learned, list) else []:
+        if not isinstance(c, dict) or not c.get("run"):
+            continue
+        hint = f"レビューで続けて出た指摘「{c.get('title', '')}」（{c.get('file', '')}）を機械チェックにしたもの。"
+        if c.get("fix"):
+            hint += f"\n直し方の提案: {c['fix']}"
+        spec = {
+            "name": str(c.get("name") or "learned"),
+            "run": str(c["run"]),
+            "timeout": int(c.get("timeout", 120)),
+            "hint": hint,
+        }
+        out.append(gate_command(spec, base, env_extra))
+    return out
+
+
 # ---- 成績 -----------------------------------------------------------------
 
 
@@ -327,11 +356,24 @@ def gate_phase_done(spec_dir: Path, phase_key: str) -> Gate:
 # ---- まとめ ---------------------------------------------------------------
 
 
-def run_gates(config: dict[str, Any], spec_dir: Path | None, phase: str | None) -> list[Gate]:
+def run_gates(
+    config: dict[str, Any],
+    spec_dir: Path | None,
+    phase: str | None,
+    base_ref: str | None = None,
+) -> list[Gate]:
+    """ゲートを順に回す。
+
+    base_ref は仕様がないとき（CI など）の比べる起点。{changed:...} と BEST_LOOP_BASE に使う。
+    仕様があるときは承認時点のコミットが起点になり、base_ref は使わない。
+    """
     gates: list[Gate] = []
     base: str | None = None
     known: set[str] = set()
     env_extra = {"BEST_LOOP_PROJECT": str(ROOT)}
+    if spec_dir is None and base_ref:
+        base = git("rev-parse", base_ref).strip()
+        env_extra["BEST_LOOP_BASE"] = base
     if spec_dir is not None:
         approval = read_json(spec_dir / APPROVAL_NAME)
         base = approval_commit(spec_dir)
@@ -350,13 +392,17 @@ def run_gates(config: dict[str, Any], spec_dir: Path | None, phase: str | None) 
         gates.append(gate_frozen([*BUILTIN_FROZEN, *protect.get("frozen", [])], base))
         if protect.get("append_only"):
             gates.append(gate_append_only(list(protect["append_only"]), base))
+    stopped = False
     for spec in config.get("gates", []):
         if spec.get("type") == "unittest":
             gates.append(gate_unittest(spec, config, known))
         else:
             gates.append(gate_command(spec, base, env_extra))
         if spec.get("stop_on_fail") and not gates[-1].ok:
+            stopped = True
             break  # 例: ビルドが落ちたら後のチェックは意味がない
+    if spec_dir is not None and not stopped:
+        gates += learned_gates(config, spec_dir, base, env_extra)
     score = config.get("score") or {}
     if score.get("run") and score.get("in_gates", True) and all(g.ok for g in gates):
         gates.append(gate_score(config, spec_dir, env_extra))
@@ -381,6 +427,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--spec-dir", help="specs/NNN-xxx（省略時は .loop/state.json）")
     ap.add_argument("--phase", help="このフェーズのタスクがすべて [x] かも確かめる")
+    ap.add_argument(
+        "--base",
+        help="仕様なしで回すとき（CI など）の比べる起点。例: origin/main。{changed:...} の対象になる",
+    )
     ap.add_argument(
         "--baseline",
         action="store_true",
@@ -410,7 +460,12 @@ def main(argv: list[str] | None = None) -> int:
     spec_dir = resolve_spec_dir(raw) if raw else None
     phase = args.phase or state.get("phase")
 
-    gates = run_gates(config, spec_dir, phase)
+    if spec_dir is not None and args.base:
+        print(
+            "--base は仕様なしで回すときだけ使えます（仕様があれば承認時点が起点）", file=sys.stderr
+        )
+        return 2
+    gates = run_gates(config, spec_dir, phase, base_ref=args.base)
     ok = all(g.ok for g in gates)
     text = report(gates)
     if spec_dir is not None:
