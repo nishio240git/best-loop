@@ -15,6 +15,8 @@
              "in_gates": false なら Stop hook では測らず、承認時とレビューの前に記録だけする
 
 組み込み: 仕様が承認後に変わっていないか（spec-intact）、フェーズのタスクがすべて [x] か（phase-done）。
+学んだチェック: レビューで同じ重大指摘が続いたとき、判定役が指摘の check を
+  .loop/<feature>/learned-checks.json に足す。仕様の実行中はそれも毎回回す（learned-*）。
 
 終了コード: 0 = 全ゲート通過 / 2 = どれかが落ちた（理由は stderr。Stop hook ではそのまま Claude に渡る）
 """
@@ -38,6 +40,7 @@ if __package__ in (None, ""):
 from loop.common import (
     APPROVAL_NAME,
     BUILTIN_FROZEN,
+    LEARNED_CHECKS_NAME,
     PLUGIN_ROOT,
     ROOT,
     ConfigError,
@@ -48,6 +51,7 @@ from loop.common import (
     git,
     load_config,
     load_state,
+    loop_policy,
     match_any,
     normalize_checkboxes,
     parse_phases,
@@ -200,6 +204,30 @@ def gate_append_only(patterns: list[str], base: str) -> Gate:
             + "\n".join(removed),
         )
     return Gate("append-only", True)
+
+
+def learned_gates(
+    config: dict[str, Any], spec_dir: Path, base: str | None, env_extra: dict[str, str]
+) -> list[Gate]:
+    """判定役がレビューの指摘から昇格させた機械チェック（.loop/<feature>/learned-checks.json）。"""
+    if not loop_policy(config).learned_checks:
+        return []
+    learned = read_json(feature_dir(spec_dir.name) / LEARNED_CHECKS_NAME, default=[]) or []
+    out = []
+    for c in learned if isinstance(learned, list) else []:
+        if not isinstance(c, dict) or not c.get("run"):
+            continue
+        hint = f"レビューで続けて出た指摘「{c.get('title', '')}」（{c.get('file', '')}）を機械チェックにしたもの。"
+        if c.get("fix"):
+            hint += f"\n直し方の提案: {c['fix']}"
+        spec = {
+            "name": str(c.get("name") or "learned"),
+            "run": str(c["run"]),
+            "timeout": int(c.get("timeout", 120)),
+            "hint": hint,
+        }
+        out.append(gate_command(spec, base, env_extra))
+    return out
 
 
 # ---- 成績 -----------------------------------------------------------------
@@ -364,13 +392,17 @@ def run_gates(
         gates.append(gate_frozen([*BUILTIN_FROZEN, *protect.get("frozen", [])], base))
         if protect.get("append_only"):
             gates.append(gate_append_only(list(protect["append_only"]), base))
+    stopped = False
     for spec in config.get("gates", []):
         if spec.get("type") == "unittest":
             gates.append(gate_unittest(spec, config, known))
         else:
             gates.append(gate_command(spec, base, env_extra))
         if spec.get("stop_on_fail") and not gates[-1].ok:
+            stopped = True
             break  # 例: ビルドが落ちたら後のチェックは意味がない
+    if spec_dir is not None and not stopped:
+        gates += learned_gates(config, spec_dir, base, env_extra)
     score = config.get("score") or {}
     if score.get("run") and score.get("in_gates", True) and all(g.ok for g in gates):
         gates.append(gate_score(config, spec_dir, env_extra))

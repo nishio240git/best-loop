@@ -10,6 +10,8 @@ permissionDecision: deny に変換する）。許可するときは何も print 
   1. best-loop approve の自己実行（常に。承認は人がターミナルから打つ前提）
   2. frozen なパス（.best-loop/config.json の protect.frozen + 組み込み）への
      Edit/Write・git checkout/restore（パイプライン実行中だけ。.loop/state.json がある間）
+  3. 判定役が書く記録（学んだチェック learned-checks.json、作り直しの記録 rebuilds.json、
+     人が書く waivers.json）への Edit/Write と、それらを書き換え・消すシェルコマンド（パイプライン実行中だけ）
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from loop.common import BUILTIN_FROZEN, ROOT, load_config, load_state, match_any
+from loop.common import BUILTIN_FROZEN, LOOP_PROTECTED, ROOT, load_config, load_state, match_any
 
 # best-loop approve の直接呼び出しだけでなく、bin/best-loop を経由しない
 # cli.py / approve.py への直接呼び出しも拾う。シェルの区切り（|;&改行）はまたがない。
@@ -34,6 +36,11 @@ _APPROVE = re.compile(
     re.IGNORECASE,
 )
 _CHECKOUT = re.compile(r"\bgit\b[^|;&\n]*\b(checkout|restore)\b")
+_RECORDS = re.compile(r"(learned-checks|rebuilds|waivers)\.json")
+# 記録を書き換え・消しうる操作（完全ではない。主な抜け道をふさぐためのもの）
+_WRITES = re.compile(
+    r">|\b(rm|mv|cp|tee|truncate|dd|ln|unlink|install)\b|\bsed\b[^|;&\n]*\s-i|\bopen\(|write_text|\bjq\b"
+)
 
 
 def frozen_patterns() -> list[str]:
@@ -62,6 +69,11 @@ def check_bash_command(command: str) -> str:
         return ""
     if _APPROVE.search(command):
         return "best-loop approve はエージェントには禁止されています。人がターミナルから実行してください。"
+    if _loop_active() and _RECORDS.search(command) and _WRITES.search(command):
+        return (
+            "learned-checks.json・rebuilds.json・waivers.json は判定役と人が書く記録です。"
+            "パイプライン実行中はエージェントが書き換えたり消したりできません（読むのは構いません）。"
+        )
     if _loop_active() and _CHECKOUT.search(command):
         patterns = frozen_patterns()
         try:
@@ -80,6 +92,8 @@ def check_bash_command(command: str) -> str:
 def check_edit_path(file_path: str) -> str:
     if not file_path.strip() or not _loop_active():
         return ""
+    if match_any(_rel(file_path), LOOP_PROTECTED):
+        return f"{file_path} は判定役と人が書く記録です。パイプライン実行中は変更できません。"
     if match_any(_rel(file_path), frozen_patterns()):
         return f"{file_path} は frozen なパスです。パイプライン実行中は変更できません（直す必要があるなら人に戻してください）。"
     return ""

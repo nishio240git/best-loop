@@ -82,7 +82,7 @@ Spec Kit で仕様を決め（人が承認）、実装を機械チェックで�
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
 BL=plugins/best-loop/bin/best-loop
 $BL approve specs/001-rate-limiter                                         # 人が仕様を承認
-LOOP_CLAUDE_ARGS="--plugin-dir plugins/best-loop" $BL run specs/001-rate-limiter   # 実装 → チェック → レビュー → PR 本文
+$BL run specs/001-rate-limiter   # 実装 → チェック → レビュー → PR 本文（プラグインが入っていなければ自動で --plugin-dir）
 # 対話なら: claude --plugin-dir plugins/best-loop で起動して /best-loop:loop-run specs/001-rate-limiter
 ```
 
