@@ -68,3 +68,18 @@ git checkout -- loopdemo/ && rm -rf logs/
 参考: [Keep Claude working toward a goal](https://code.claude.com/docs/en/goal)、[Hooks guide](https://code.claude.com/docs/en/hooks-guide)
 
 実行記録は [docs/run-log.md](docs/run-log.md) に残します。
+
+## 2. 仕様から完成までのループ型開発パイプライン
+
+Spec Kit で仕様を決め（人が承認）、実装を機械チェック（ruff・mypy・コンパイル・テスト）で締め、
+品質観点ごとの敵対的レビュー（仕様適合・機能安全・リアルタイム性・保守性）で仕上げて PR にするループです。
+止まる条件はすべて決定的なコード（`loop/review_judge.py`）が決めます。
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
+python3 loop/approve.py specs/001-rate-limiter   # 人が仕様を承認
+loop/run.sh specs/001-rate-limiter               # 実装 → チェック → レビュー → PR 本文
+```
+
+流れ・止まる条件・人が入る場所は [docs/pipeline.md](docs/pipeline.md)、重大度の定義は [docs/review-severity.md](docs/review-severity.md)、
+題材で回した記録は [docs/pipeline-run-log.md](docs/pipeline-run-log.md) にあります。
