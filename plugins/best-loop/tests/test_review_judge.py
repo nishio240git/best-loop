@@ -3,7 +3,7 @@
 import unittest
 
 from loop.common import find_phase, normalize_checkboxes, parse_phases
-from loop.review_judge import ESCALATE, FIX, PASS, Finding, classify, judge, same_issue
+from loop.review_judge import ESCALATE, FIX, PASS, REBUILD, Finding, classify, judge, same_issue
 
 CHANGED = {"loopdemo/rate_limit.py", "tests/test_rate_limit.py"}
 
@@ -18,9 +18,11 @@ def f(
     return Finding(perspective=p, severity=sev, file=file, line=10, title=title, evidence=ev)
 
 
-def run(fs, prev=None, responses=(), history=(), round_no=1, max_rounds=3, errors=()):
+def run(fs, prev=None, responses=(), history=(), round_no=1, max_rounds=3, errors=(), **kw):
     fs = classify(fs, CHANGED)
-    return judge(round_no, fs, list(errors), prev, list(responses), list(history), max_rounds), fs
+    return judge(
+        round_no, fs, list(errors), prev, list(responses), list(history), max_rounds, **kw
+    ), fs
 
 
 class TestClassify(unittest.TestCase):
@@ -176,3 +178,72 @@ class TestTasks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _prev(streak, title="NaN 入力で NaN が出る", key="R2-safety-1"):
+    return {
+        "blocking": [
+            {"key": key, "file": "loopdemo/rate_limit.py", "title": title, "streak": streak}
+        ]
+    }
+
+
+class TestRepeatedFindings(unittest.TestCase):
+    """同じ指摘が直らないとき（作り直しと、repeats による結びつけ）。"""
+
+    def test_repeats_links_even_when_titles_differ(self):
+        g = f(title="まったく別の言い方")
+        g.repeats = "R2-safety-1"
+        (decision, _), fs = run([g], _prev(1), round_no=3, max_rounds=5)
+        self.assertEqual(fs[0].streak, 2)
+        self.assertEqual(fs[0].prev_key, "R2-safety-1")
+        self.assertEqual(decision, FIX)
+
+    def test_repeats_matches_merged_keys(self):
+        prev = _prev(1, title="別物")
+        prev["blocking"][0]["also_keys"] = ["R2-spec-3"]
+        g = f(title="言い換え")
+        g.repeats = "R2-spec-3"
+        (_, _), fs = run([g], prev, round_no=3, max_rounds=5)
+        self.assertEqual(fs[0].streak, 2)
+
+    def test_two_failed_fixes_rebuild_instead_of_escalate(self):
+        (decision, reasons), _ = run([f()], _prev(2), [], [1, 1], round_no=3, rebuilds_left=1)
+        self.assertEqual(decision, REBUILD)
+        self.assertIn("修理 2 回で直らない", reasons[0])
+
+    def test_rebuild_comes_before_round_cap_and_not_decreasing(self):
+        (decision, _), _ = run(
+            [f()], _prev(2), [], [1, 1], round_no=3, max_rounds=3, rebuilds_left=1
+        )
+        self.assertEqual(decision, REBUILD)
+
+    def test_no_rebuilds_left_escalates_as_before(self):
+        (decision, reasons), _ = run([f()], _prev(2), [], [1, 1], round_no=3, rebuilds_left=0)
+        self.assertEqual(decision, ESCALATE)
+        self.assertIn("詰まった", reasons[0])
+
+    def test_still_there_after_rebuild_escalates(self):
+        (decision, reasons), fs = run(
+            [f()], _prev(3), [], [1, 1, 1], round_no=4, max_rounds=5, rebuilds_left=0
+        )
+        self.assertEqual(fs[0].streak, 4)
+        self.assertEqual(decision, ESCALATE)
+
+    def test_rebuild_after_one_failed_fix_when_configured(self):
+        (decision, _), _ = run(
+            [f()], _prev(1), [], [1], round_no=2, rebuild_after=1, rebuilds_left=1
+        )
+        self.assertEqual(decision, REBUILD)
+
+    def test_disputes_still_escalate_first(self):
+        responses = [{"finding": "R2-safety-1", "action": "disputed", "reason": "仕様外"}]
+        (decision, reasons), _ = run(
+            [f()], _prev(2), responses, [1, 1], round_no=3, rebuilds_left=1
+        )
+        self.assertEqual(decision, ESCALATE)
+        self.assertIn("割れた", reasons[0])
+
+    def test_missing_fix_is_noted(self):
+        fs = classify([f()], CHANGED)
+        self.assertIn("直し方（fix）が書かれていない", fs[0].notes)

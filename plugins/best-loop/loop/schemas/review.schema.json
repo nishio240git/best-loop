@@ -1,23 +1,93 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["perspective", "summary", "findings"],
+  "required": [
+    "perspective",
+    "summary",
+    "findings"
+  ],
   "properties": {
-    "perspective": {"type": "string"},
-    "summary": {"type": "string", "description": "観点から見た総評を1〜2文"},
+    "perspective": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string",
+      "description": "観点から見た総評を1〜2文"
+    },
     "findings": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["severity", "file", "title", "evidence"],
+        "required": [
+          "severity",
+          "file",
+          "title",
+          "evidence"
+        ],
         "properties": {
-          "severity": {"type": "string", "enum": ["blocker", "major", "minor", "nit"]},
-          "file": {"type": "string", "description": "リポジトリ直下からの相対パス"},
-          "line": {"type": "integer"},
-          "title": {"type": "string", "description": "指摘を1行で"},
-          "evidence": {"type": "string", "description": "再現する入力・手順、または違反している仕様の行。blocker/major では必須"},
-          "suggestion": {"type": "string"}
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "major",
+              "minor",
+              "nit"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "リポジトリ直下からの相対パス"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string",
+            "description": "指摘を1行で"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "再現する入力・手順、または違反している仕様の行。blocker/major では必須"
+          },
+          "suggestion": {
+            "type": "string",
+            "description": "（古い名前。fix を使う）"
+          },
+          "locations": {
+            "type": "array",
+            "description": "問題の場所すべて（同じ問題が複数か所にあるときは全部）。blocker/major では必須",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "file"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "end_line": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "fix": {
+            "type": "string",
+            "description": "どこを、どう変えるか（まとめ先の関数名など、実装役がそのまま手を動かせる具体さで）。blocker/major では必須"
+          },
+          "repeats": {
+            "type": "string",
+            "description": "前ラウンドの verdict.json にある同じ指摘の key（例 R2-maintainability-1）。同じ指摘を再び出すときは必ず書く"
+          },
+          "check": {
+            "type": "string",
+            "description": "問題が残っている間は終了コードが 0 以外になり、直れば 0 になるシェルコマンド（例: grep で数える）。機械で判定できる指摘には付ける"
+          }
         }
       }
     }

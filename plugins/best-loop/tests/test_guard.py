@@ -56,6 +56,34 @@ class TestFrozenDuringLoop(unittest.TestCase):
         self.assertEqual(guard.check_bash_command("git checkout -- bench/cand/a.cpp"), "")
 
 
+class TestRecordsDuringLoop(unittest.TestCase):
+    """判定役と人が書く記録（learned-checks / rebuilds / waivers）はエージェントに書き換えさせない。"""
+
+    def setUp(self):
+        p = mock.patch.object(guard, "_loop_active", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_edit_of_records_is_denied(self):
+        for name in ("learned-checks.json", "rebuilds.json", "waivers.json"):
+            with self.subTest(name=name):
+                self.assertNotEqual(guard.check_edit_path(f".loop/001-x/{name}"), "")
+
+    def test_shell_writes_to_records_are_denied(self):
+        for cmd in (
+            "echo [] > .loop/001-x/learned-checks.json",
+            "rm .loop/001-x/learned-checks.json",
+            "sed -i 's/a/b/' .loop/001-x/rebuilds.json",
+            "python3 -c \"open('.loop/001-x/waivers.json','w')\"",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertNotEqual(guard.check_bash_command(cmd), "")
+
+    def test_reading_records_is_allowed(self):
+        self.assertEqual(guard.check_bash_command("cat .loop/001-x/learned-checks.json"), "")
+        self.assertEqual(guard.check_edit_path(".loop/001-x/round-1/responses.json"), "")
+
+
 class TestOutsideLoop(unittest.TestCase):
     def test_frozen_paths_are_editable_when_no_loop_runs(self):
         with (

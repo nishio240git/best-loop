@@ -28,6 +28,8 @@ DENY = [
     "Bash(*best-loop approve*)",
     "Edit(**/approval.json)",
     "Edit(**/waivers.json)",
+    "Edit(**/learned-checks.json)",
+    "Edit(**/rebuilds.json)",
 ]
 IGNORE = [".loop/", "logs/"]
 

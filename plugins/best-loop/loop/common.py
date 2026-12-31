@@ -30,6 +30,14 @@ CONFIG_REL = ".best-loop/config.json"
 # 承認後にエージェントが変えてはいけないもの（設定でさらに足せる）
 BUILTIN_FROZEN = (".best-loop/*", ".claude/settings.json")
 DEFAULT_PERSPECTIVES = ("spec", "safety", "realtime", "maintainability")
+# 判定役が書き、エージェントには変えさせない作業記録（.loop/<feature>/ の下）
+LEARNED_CHECKS_NAME = "learned-checks.json"
+REBUILDS_NAME = "rebuilds.json"
+LOOP_PROTECTED = (
+    f".loop/*/{LEARNED_CHECKS_NAME}",
+    f".loop/*/{REBUILDS_NAME}",
+    ".loop/*/waivers.json",
+)
 
 
 def _find_root() -> Path:
@@ -80,6 +88,54 @@ def review_settings(config: dict[str, Any]) -> tuple[list[str], int, list[str]]:
         int(review.get("max_rounds", 3)),
         [str(c) for c in review.get("context", [])],
     )
+
+
+@dataclass
+class LoopPolicy:
+    """同じ指摘が直らないときの扱い（.best-loop/config.json の review と環境変数で決まる）。
+
+    promote_after        同じ重大指摘が何ラウンド続いたら、指摘の check を機械チェックに昇格するか
+    rebuild_after        修理（FIX）が何回続けて効かなかったら、修理をやめて作り直すか
+                         （同じ重大指摘が rebuild_after + 1 ラウンド続いたら作り直す）
+    max_rebuilds         作り直しの上限（使い切ったら人に回す）。0 で作り直さない（以前の動き）
+    rounds_after_rebuild 作り直しのたびに足すレビューの上限ラウンド
+    learned_checks       指摘の check を機械チェックに昇格するか
+    """
+
+    promote_after: int = 2
+    rebuild_after: int = 2
+    max_rebuilds: int = 1
+    rounds_after_rebuild: int = 2
+    learned_checks: bool = True
+
+
+def _env_int(name: str) -> int | None:
+    v = os.environ.get(name, "").strip()
+    return int(v) if v else None
+
+
+def loop_policy(config: dict[str, Any]) -> LoopPolicy:
+    """設定の review.* を読み、比較実験用の環境変数（LOOP_MAX_REBUILDS、LOOP_LEARNED_CHECKS）で上書きする。
+
+    設定ファイルは承認時点で凍結されるので、同じ仕様で条件だけ変えて比べたいときは環境変数を使う。
+    """
+    review = config.get("review") or {}
+    d = LoopPolicy()
+    policy = LoopPolicy(
+        promote_after=max(1, int(review.get("promote_after", d.promote_after))),
+        rebuild_after=max(1, int(review.get("rebuild_after", d.rebuild_after))),
+        max_rebuilds=max(0, int(review.get("max_rebuilds", d.max_rebuilds))),
+        rounds_after_rebuild=max(
+            1, int(review.get("rounds_after_rebuild", d.rounds_after_rebuild))
+        ),
+        learned_checks=bool(review.get("learned_checks", d.learned_checks)),
+    )
+    env_rebuilds = _env_int("LOOP_MAX_REBUILDS")
+    if env_rebuilds is not None:
+        policy.max_rebuilds = max(0, env_rebuilds)
+    if os.environ.get("LOOP_LEARNED_CHECKS", "").strip() in ("0", "false", "off"):
+        policy.learned_checks = False
+    return policy
 
 
 def git(*args: str, check: bool = True) -> str:
