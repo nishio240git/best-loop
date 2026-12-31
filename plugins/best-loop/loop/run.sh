@@ -17,6 +17,8 @@
 #   LOOP_PLUGIN            プラグインの読み込み方: auto（既定。インストールされていなければ --plugin-dir で
 #                          このプラグインを読む）/ dir（常に --plugin-dir）/ installed（何も足さない）
 #   LOOP_CLAUDE_ARGS       claude に足す引数（ここに --plugin-dir があれば LOOP_PLUGIN は何もしない）
+#   LOOP_DIRTY_START       開始時に承認時点から変わったファイルがあるとき: stop（既定。始めない）/
+#                          exclude（開始時点の状態を記録し、そこからの変更だけをレビューする）
 #   LOOP_NO_REVIEW=1       レビューを回さず、機械チェックが通ったら PASS（「ゲートだけ」の比較条件）
 #   LOOP_MAX_REBUILDS      作り直しの上限（既定は設定の review.max_rebuilds、なければ 1。0 で以前の動き）
 #   LOOP_LEARNED_CHECKS=0  指摘を機械チェックに昇格しない（以前の動き）
@@ -56,7 +58,12 @@ if [ "$NO_REVIEW" != "1" ]; then
   LOOP_PERSPECTIVES=$PERSPECTIVES "$BL" ctl check-agents
 fi
 
-"$BL" ctl start "$SPEC_DIR"
+# 開始時点の状態を記録する（レビューに渡すのは、ここからの変更だけ。docs/pipeline.md「レビューの範囲」）
+if [ "$MODE" = "--review" ]; then
+  "$BL" ctl start "$SPEC_DIR" --resume
+else
+  "$BL" ctl start "$SPEC_DIR"
+fi
 trap '"$BL" ctl stop' EXIT
 
 # 実装役：Stop hook（プラグインの hooks/stop-gate.sh）がゲートを通るまで止まらせない

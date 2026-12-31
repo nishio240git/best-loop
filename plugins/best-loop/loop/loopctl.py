@@ -1,6 +1,6 @@
 """パイプラインの小さな操作をまとめたコマンド。run.sh と /best-loop:loop-run スキルから呼ぶ。
 
-best-loop ctl start specs/001-x   # 実行中の印（.loop/state.json）を立てる。Stop hook がゲートに切り替わる
+best-loop ctl start specs/001-x   # 実行中の印（.loop/state.json）を立て、開始時点の状態を記録する（--resume で続きから）
 best-loop ctl phases --open       # 未完了タスクのあるフェーズ名を1行ずつ
 best-loop ctl phase "Phase 3"     # いま実装しているフェーズ（--clear で外す）
 best-loop ctl prepare-round 1     # レビュー用の差分・変更ファイル一覧・参考資料の一覧を round-1/ に書く
@@ -42,7 +42,6 @@ from loop.common import (
     ROOT,
     STATE_FILE,
     approval_commit,
-    changed_files,
     feature_dir,
     git,
     load_config,
@@ -55,6 +54,15 @@ from loop.common import (
     write_json,
 )
 from loop.gates import gate_frozen
+from loop.scope import (
+    DIRTY_MODES,
+    dirty_paths,
+    load_snapshot,
+    new_untracked,
+    run_files,
+    run_patch,
+    take_snapshot,
+)
 
 
 def _spec_dir(state: dict[str, Any] | None = None) -> Path:
@@ -81,21 +89,58 @@ def cmd_start(args: argparse.Namespace) -> int:
             "（ループの前に人が元に戻すか、変更ごと承認し直してください）:\n" + frozen.detail
         )
         return 1
+    feature = spec_dir.name
+    rel_spec = spec_dir.relative_to(ROOT)
+    resume = getattr(args, "resume", False)
+    start_path = feature_dir(feature) / "start.json"
+    mode = loop_policy(config).dirty_start
+    if mode not in DIRTY_MODES:
+        print(f"dirty_start（LOOP_DIRTY_START）は {' / '.join(DIRTY_MODES)} のどれかです（{mode}）")
+        return 1
+    if resume and start_path.exists():
+        snap = load_snapshot(feature, base)
+        note = "続きから（開始時点の記録を使う）"
+    elif resume:
+        # 以前の版で始めた実行の続き: 開始時点が分からないので、以前どおり承認時点から比べる
+        snap = load_snapshot(feature, base)
+        note = "続きから（開始時点の記録がないので承認時点から比べる）"
+    else:
+        dirty = dirty_paths(base)
+        if dirty and mode == "stop":
+            listed = "\n".join(f"  {p}" for p in dirty[:20])
+            more = f"\n  ほか {len(dirty) - 20} 件" if len(dirty) > 20 else ""
+            print(
+                f"開始できません。承認時点から変わっているファイルがあります（{rel_spec} の実行の変更と"
+                f"区別できないので、レビューに混ざります）:\n{listed}{more}\n"
+                "どれかを選んでください:\n"
+                "  - 別の仕様の作業なら、コミットしてから承認し直す"
+                f"（git commit → best-loop approve {rel_spec}）\n"
+                f"  - この仕様の前回の実行の続きなら: best-loop run {rel_spec} --review\n"
+                "  - このまま、いまの状態からの変更だけをレビューする: LOOP_DIRTY_START=exclude を付けて実行"
+            )
+            return 1
+        snap = take_snapshot(feature, base)
+        note = (
+            f"開始時点の変更 {len(snap['dirty'])} ファイルはレビューから除外"
+            if snap["dirty"]
+            else "承認時点から"
+        )
     write_json(
         STATE_FILE,
         {
-            "spec_dir": str(spec_dir.relative_to(ROOT)),
-            "feature": spec_dir.name,
+            "spec_dir": str(rel_spec),
+            "feature": feature,
             "phase": None,
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         },
     )
-    # ループの前からあった未追跡ファイル（作り直しのときに消さないため）。最初の開始時だけ記録する
-    before = feature_dir(spec_dir.name) / "untracked-before.txt"
-    if not before.exists():
-        before.parent.mkdir(parents=True, exist_ok=True)
-        before.write_text("\n".join(_untracked()) + "\n", encoding="utf-8")
-    print(f"開始: {spec_dir.name}（base {str(approval_commit(spec_dir))[:7]}）")
+    print(f"開始: {feature}（base {base[:7]}、レビューの範囲: {note}）")
+    if snap.get("dirty"):
+        print(
+            "  除外: "
+            + ", ".join(snap["dirty"][:10])
+            + (" ほか" if len(snap["dirty"]) > 10 else "")
+        )
     return 0
 
 
@@ -143,21 +188,11 @@ def cmd_prepare_round(args: argparse.Namespace) -> int:
     assert base is not None
     rd = feature_dir(spec_dir.name) / f"round-{args.n}"
     rd.mkdir(parents=True, exist_ok=True)
-    files = [f for f in changed_files(base) if not f.startswith(".loop/")]
+    # レビューの範囲は「この実行を始めた時点から」の変更だけ（loop/scope.py）
+    snap = load_snapshot(spec_dir.name, base)
+    files = run_files(snap)
     (rd / "changed-files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
-    patch = git("diff", base)
-    for f in git("ls-files", "--others", "--exclude-standard").splitlines():
-        if f.startswith(".loop/"):
-            continue
-        proc = subprocess.run(
-            ["git", "diff", "--no-index", "--", "/dev/null", f],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        patch += proc.stdout
-    (rd / "diff.patch").write_text(patch, encoding="utf-8")
+    (rd / "diff.patch").write_text(run_patch(snap), encoding="utf-8")
     # レビュー役に読ませる参考資料（設定の review.context と最新の成績）
     config = load_config()
     _, _, context = review_settings(config)
@@ -184,7 +219,10 @@ def cmd_prepare_round(args: argparse.Namespace) -> int:
         "# このリポジトリでレビュー前に読むもの\n\n" + ("\n".join(lines) or "（なし）") + "\n",
         encoding="utf-8",
     )
-    print(f"{rd.relative_to(ROOT)}: 変更 {len(files)} ファイル")
+    excluded = (
+        f"（開始時点の変更 {len(snap['dirty'])} ファイルは除外）" if snap.get("dirty") else ""
+    )
+    print(f"{rd.relative_to(ROOT)}: 変更 {len(files)} ファイル{excluded}")
     return 0
 
 
@@ -384,11 +422,6 @@ def cmd_check_agents(_: argparse.Namespace) -> int:
 # ---- 3. 作り直し ----------------------------------------------------------------
 
 
-def _untracked() -> list[str]:
-    out = git("ls-files", "--others", "--exclude-standard", "--directory").splitlines()
-    return [p for p in out if p and not p.startswith(".loop/")]
-
-
 def rebuilds_left(feature: str) -> int:
     done = read_json(feature_dir(feature) / REBUILDS_NAME, default=[]) or []
     return max(0, loop_policy(load_config(required=False)).max_rebuilds - len(done))
@@ -400,10 +433,12 @@ def cmd_rebuilds_left(_: argparse.Namespace) -> int:
 
 
 def cmd_rebuild(args: argparse.Namespace) -> int:
-    """修理をやめて作り直す。実装を承認時点（base）に戻し、前の試みを .loop に残す。
+    """修理をやめて作り直す。実装を開始時点に戻し、前の試みを .loop に残す。
 
-    戻すのは「base から変わった追跡ファイル」と「ループの前にはなかった未追跡ファイル」だけ。
-    承認後にコミットがある（HEAD が base でない）ときは、何を戻すべきか決められないので戻さない。
+    戻すのは「開始時点から変わった追跡ファイル」と「開始時点にはなかった未追跡ファイル」だけ。
+    開始時点に別の仕様の変更があった（LOOP_DIRTY_START=exclude）ときは、それは開始時点の中身に戻す
+    （消さない）。開始のあとにコミットがある（HEAD が開始時点と違う）ときは、何を戻すべきか
+    決められないので戻さない。
     """
     spec_dir = _spec_dir()
     feature = spec_dir.name
@@ -413,11 +448,13 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     if rebuilds_left(feature) <= 0:
         print("作り直しの上限に達しています（review.max_rebuilds）。")
         return 1
+    snap = load_snapshot(feature, base)
+    start = str(snap["start_commit"])
     head = git("rev-parse", "HEAD").strip()
-    if head != base:
+    if head != snap["head"]:
         print(
-            f"承認のあとにコミットがあるので（HEAD {head[:7]} ≠ base {base[:7]}）、作り直せません。"
-            "人が判断してください。"
+            f"開始のあとにコミットがあるので（HEAD {head[:7]} ≠ 開始時点 {str(snap['head'])[:7]}）、"
+            "作り直せません。人が判断してください。"
         )
         return 1
     done = read_json(fdir / REBUILDS_NAME, default=[]) or []
@@ -426,15 +463,17 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     adir.mkdir(parents=True, exist_ok=True)
 
     tracked = [
-        p for p in git("diff", "--name-only", base).splitlines() if p and not p.startswith(".loop/")
+        p
+        for p in git("diff", "--name-only", start).splitlines()
+        if p and not p.startswith(".loop/")
     ]
-    before_path = fdir / "untracked-before.txt"
-    before = set(before_path.read_text(encoding="utf-8").split()) if before_path.exists() else set()
-    new_untracked = [p for p in _untracked() if p not in before]
+    added_untracked = new_untracked(snap)
 
     # 前の試みを残す（追跡ファイルは差分、新しい未追跡ファイルはコピー）
-    (adir / "tracked.patch").write_text(git("diff", "--binary", base), encoding="utf-8")
-    for rel in new_untracked:
+    (adir / "tracked.patch").write_text(
+        git("diff", "--binary", start, "--", ".", ":(exclude).loop"), encoding="utf-8"
+    )
+    for rel in added_untracked:
         src = ROOT / rel
         dst = adir / "untracked" / rel
         if src.is_dir():
@@ -443,21 +482,23 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
-    # 承認時点に戻す（承認時点になかったのに index に載ったファイルは index から外して消す）
-    in_base = (
-        set(git("ls-tree", "-r", "--name-only", base, "--", *tracked).splitlines())
+    # 開始時点に戻す。作業ツリーは開始時点の中身に、index は HEAD に（開始時点に未コミットだった
+    # 変更は未コミットのまま戻る）。開始時点になかったのに index に載ったファイルは外して消す
+    in_start = (
+        set(git("ls-tree", "-r", "--name-only", start, "--", *tracked).splitlines())
         if tracked
         else set()
     )
-    restore = [p for p in tracked if p in in_base]
-    added = [p for p in tracked if p not in in_base]
+    restore = [p for p in tracked if p in in_start]
+    added = [p for p in tracked if p not in in_start]
     if restore:
-        git("checkout", base, "--", *restore)
+        git("restore", f"--source={start}", "--worktree", "--", *restore)
+        git("reset", "-q", "HEAD", "--", *restore)
     if added:
         git("rm", "-q", "--cached", "--ignore-unmatch", "--", *added)
         for rel in added:
             (ROOT / rel).unlink(missing_ok=True)
-    for rel in new_untracked:
+    for rel in added_untracked:
         target = ROOT / rel
         if target.is_dir():
             shutil.rmtree(target)
@@ -470,7 +511,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "saved": str(adir.relative_to(ROOT)),
         "restored": tracked,
-        "removed": new_untracked,
+        "removed": added_untracked,
         "brief": str((fdir / f"round-{args.round}" / "rebuild.md").relative_to(ROOT)),
         "learned_checks": [
             c.get("name") for c in read_json(fdir / LEARNED_CHECKS_NAME, default=[]) or []
@@ -478,7 +519,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     }
     write_json(fdir / REBUILDS_NAME, [*done, entry])
     print(
-        f"作り直し {n} 回目: 追跡 {len(tracked)} ファイルを承認時点に戻し、未追跡 {len(new_untracked)} 個を消しました"
+        f"作り直し {n} 回目: 追跡 {len(tracked)} ファイルを開始時点に戻し、未追跡 {len(added_untracked)} 個を消しました"
         f"（前の試みは {adir.relative_to(ROOT)}）"
     )
     return 0
@@ -557,6 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start")
     s.add_argument("spec_dir")
+    s.add_argument("--resume", action="store_true", help="前回の実行の続き（開始時点の記録を使う）")
     s.set_defaults(fn=cmd_start)
     sub.add_parser("stop").set_defaults(fn=cmd_stop)
     s = sub.add_parser("phase")

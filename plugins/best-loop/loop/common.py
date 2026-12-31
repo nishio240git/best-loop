@@ -37,6 +37,7 @@ LOOP_PROTECTED = (
     f".loop/*/{LEARNED_CHECKS_NAME}",
     f".loop/*/{REBUILDS_NAME}",
     ".loop/*/waivers.json",
+    ".loop/*/start.json",
 )
 
 
@@ -100,6 +101,9 @@ class LoopPolicy:
     max_rebuilds         作り直しの上限（使い切ったら人に回す）。0 で作り直さない（以前の動き）
     rounds_after_rebuild 作り直しのたびに足すレビューの上限ラウンド
     learned_checks       指摘の check を機械チェックに昇格するか
+    dirty_start          開始時に、承認時点から変わったファイル（別の仕様の未コミットの変更など）が
+                         あったときの扱い。stop = 始めない（既定） / exclude = 開始時点の状態を記録し、
+                         レビューにはそこからの変更だけを渡す
     """
 
     promote_after: int = 2
@@ -107,6 +111,7 @@ class LoopPolicy:
     max_rebuilds: int = 1
     rounds_after_rebuild: int = 2
     learned_checks: bool = True
+    dirty_start: str = "stop"
 
 
 def _env_int(name: str) -> int | None:
@@ -129,7 +134,11 @@ def loop_policy(config: dict[str, Any]) -> LoopPolicy:
             1, int(review.get("rounds_after_rebuild", d.rounds_after_rebuild))
         ),
         learned_checks=bool(review.get("learned_checks", d.learned_checks)),
+        dirty_start=str(review.get("dirty_start", d.dirty_start)),
     )
+    env_dirty = os.environ.get("LOOP_DIRTY_START", "").strip()
+    if env_dirty:
+        policy.dirty_start = env_dirty
     env_rebuilds = _env_int("LOOP_MAX_REBUILDS")
     if env_rebuilds is not None:
         policy.max_rebuilds = max(0, env_rebuilds)

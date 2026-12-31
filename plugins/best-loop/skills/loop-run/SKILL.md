@@ -22,6 +22,10 @@ best-loop ctl start $ARGUMENTS
 
 「承認されていません」と出たら、ここで止めて人に `best-loop approve $ARGUMENTS` を頼みます。自分で承認してはいけません。
 
+「承認時点から変わっているファイルがあります」と出たら、ここで止めて人に伝えます（別の仕様の変更がレビューに混ざるため）。
+自分でコミットしたり、変更を戻したり、`LOOP_DIRTY_START=exclude` を付けたりしてはいけません。どうするかは人が決めます。
+前回の実行の続きなら `best-loop ctl start $ARGUMENTS --resume` です。
+
 ## 1. フェーズごとに実装する
 
 ```bash

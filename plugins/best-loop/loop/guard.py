@@ -11,7 +11,7 @@ permissionDecision: deny に変換する）。許可するときは何も print 
   2. frozen なパス（.best-loop/config.json の protect.frozen + 組み込み）への
      Edit/Write・git checkout/restore（パイプライン実行中だけ。.loop/state.json がある間）
   3. 判定役が書く記録（学んだチェック learned-checks.json、作り直しの記録 rebuilds.json、
-     人が書く waivers.json）への Edit/Write と、それらを書き換え・消すシェルコマンド（パイプライン実行中だけ）
+     開始時点の記録 start.json、人が書く waivers.json）への Edit/Write と、それらを書き換え・消すシェルコマンド（パイプライン実行中だけ）
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ _APPROVE = re.compile(
     re.IGNORECASE,
 )
 _CHECKOUT = re.compile(r"\bgit\b[^|;&\n]*\b(checkout|restore)\b")
-_RECORDS = re.compile(r"(learned-checks|rebuilds|waivers)\.json")
+_RECORDS = re.compile(r"(learned-checks|rebuilds|waivers|start)\.json")
 # 記録を書き換え・消しうる操作（完全ではない。主な抜け道をふさぐためのもの）
 _WRITES = re.compile(
     r">|\b(rm|mv|cp|tee|truncate|dd|ln|unlink|install)\b|\bsed\b[^|;&\n]*\s-i|\bopen\(|write_text|\bjq\b"
@@ -71,7 +71,7 @@ def check_bash_command(command: str) -> str:
         return "best-loop approve はエージェントには禁止されています。人がターミナルから実行してください。"
     if _loop_active() and _RECORDS.search(command) and _WRITES.search(command):
         return (
-            "learned-checks.json・rebuilds.json・waivers.json は判定役と人が書く記録です。"
+            "learned-checks.json・rebuilds.json・start.json・waivers.json は判定役と人が書く記録です。"
             "パイプライン実行中はエージェントが書き換えたり消したりできません（読むのは構いません）。"
         )
     if _loop_active() and _CHECKOUT.search(command):
