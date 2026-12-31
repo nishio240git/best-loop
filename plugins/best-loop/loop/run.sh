@@ -47,7 +47,8 @@ say() { echo "[loop] $*" | tee -a "$FDIR/run.log"; }
 
 # レビュー役（--agent best-loop:review-*）も実装役の hook もプラグインがないと動かないので、
 # インストールされていなければこのプラグインを --plugin-dir で読み込む
-PLUGIN_ARGS_STR=$("$BL" ctl plugin-args 2> "$FDIR/logs/plugin.txt")
+PLUGIN_ARGS_STR=$("$BL" ctl plugin-args 2> "$FDIR/logs/plugin.txt") \
+  || { cat "$FDIR/logs/plugin.txt" >&2; exit 2; }
 say "$(cat "$FDIR/logs/plugin.txt")"
 eval "PLUGIN_ARGS=($PLUGIN_ARGS_STR)"
 # shellcheck disable=SC2206
@@ -124,7 +125,7 @@ rebuild() {
     || escalate "作り直せませんでした（$2）。$FDIR/run.log を見てください。"
   local n
   n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$FDIR/rebuilds.json")
-  implement_phases " これは作り直しです。前の実装は修理を重ねても重大な指摘が直らなかったので、承認時点に戻しました。まず $rd/rebuild.md を読み、そこにある指摘が最初から出ない形で、仕様から組み立て直してください。前の実装は $FDIR/attempts/attempt-$n/ に残してあります（参考に読むのは構いませんが、そのまま戻さないでください）。指摘から作った機械チェックがあれば best-loop gates に入っています。" "-rebuild$n"
+  implement_phases " これは作り直しです。前の実装は修理を重ねても重大な指摘が直らなかったので、開始時点に戻しました。まず $rd/rebuild.md を読み、そこにある指摘が最初から出ない形で、仕様から組み立て直してください。前の実装は $FDIR/attempts/attempt-$n/ に残してあります（参考に読むのは構いませんが、そのまま戻さないでください）。指摘から作った機械チェックがあれば best-loop gates に入っています。" "-rebuild$n"
 }
 
 if [ "$MODE" != "--review" ]; then
@@ -204,6 +205,13 @@ done
 body=$("$BL" ctl pr-body)
 say "PR 本文: $body"
 if [ "${LOOP_CREATE_PR:-0}" = "1" ]; then
+  # 既定ブランチ（main など）に直接コミット・push しない
+  branch=$(git rev-parse --abbrev-ref HEAD)
+  default=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2> /dev/null | sed 's#^origin/##' || true)
+  if [ "$branch" = "HEAD" ] || [ "$branch" = "main" ] || [ "$branch" = "master" ] || [ "$branch" = "${default:-main}" ]; then
+    say "いまのブランチ（$branch）は既定ブランチか detached なので、コミット・push・PR 作成はしません。作業用のブランチを切ってからやり直してください。"
+    exit 0
+  fi
   git add -A -- . ':!.loop'
   git commit -m "$FEATURE: ループ型パイプラインで実装"
   git push -u origin HEAD

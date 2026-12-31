@@ -5,12 +5,28 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from quality.workspace import run
+
+
+def _statement_lines(path: Path) -> set[int]:
+    """ファイルの文がある行（coverage.py の statements に近いもの）。読めなければ空。"""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return set()
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.stmt) and not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            out.add(node.lineno)
+    return out
 
 
 def measure(
@@ -31,7 +47,19 @@ def measure(
     stmt_hit = stmt_all = br_hit = br_all = 0
     per_file: dict[str, dict[str, Any]] = {}
     for rel, lines in changed.items():
-        if not rel.endswith(".py") or rel not in files:
+        if not rel.endswith(".py"):
+            continue
+        if rel not in files:
+            # どのテストからも import されなかった変更ファイルは coverage の結果に出てこない。
+            # 落とすと割合が良く見えるので、変えた文をすべて「通っていない」として数える
+            statements = _statement_lines(workdir / rel) & lines
+            stmt_all += len(statements)
+            if statements:
+                per_file[rel] = {
+                    "uncovered_lines": sorted(statements),
+                    "missing_branches": [],
+                    "not_imported": True,
+                }
             continue
         f = files[rel]
         executed = set(f.get("executed_lines", []))

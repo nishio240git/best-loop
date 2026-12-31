@@ -26,13 +26,25 @@ def main(argv: list[str]) -> int:
     sys.path.insert(0, root)
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
+    missing = [os.path.relpath(d, root) for d in dirs if not os.path.isdir(d)]
     for d in dirs:
         if os.path.isdir(d):
             suite.addTests(loader.discover(start_dir=d, top_level_dir=root))
     result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
     failed = {t.id() for t, _ in result.failures + result.errors}
     failed |= {t.id() for t in result.unexpectedSuccesses}
-    print(json.dumps({"total": result.testsRun, "failing": sorted(failed)}, ensure_ascii=False))
+    skipped = {t.id() for t, _ in result.skipped}
+    print(
+        json.dumps(
+            {
+                "total": result.testsRun,
+                "failing": sorted(failed),
+                "skipped": sorted(skipped),
+                "missing_dirs": missing,
+            },
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 

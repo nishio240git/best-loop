@@ -49,6 +49,7 @@ from loop.common import (
     feature_dir,
     find_phase,
     git,
+    git_paths,
     load_config,
     load_state,
     loop_policy,
@@ -130,8 +131,8 @@ def gate_command(spec: dict[str, Any], base: str | None, env_extra: dict[str, st
     return Gate(name, False, f"`{cmd}` が終了コード {rc}:\n{_tail(out)}{hint}")
 
 
-def failing_tests(spec: dict[str, Any], config: dict[str, Any]) -> tuple[set[str], int]:
-    """unittest ゲートのテストを別プロセスで走らせ、落ちたテスト ID と総数を返す。"""
+def run_unittest(spec: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """unittest ゲートのテストを別プロセスで走らせ、結果（total / failing / skipped / missing_dirs）を返す。"""
     helper = PLUGIN_ROOT / "loop" / "unittest_ids.py"
     dirs = [str(d) for d in spec.get("dirs", ["tests"])]
     top = ["--top", str(spec["top"])] if spec.get("top") else []
@@ -147,29 +148,63 @@ def failing_tests(spec: dict[str, Any], config: dict[str, Any]) -> tuple[set[str
         data = json.loads(proc.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError) as e:
         raise RuntimeError(f"テストの結果が読めません: {_tail(proc.stderr)}") from e
+    if not isinstance(data, dict):
+        raise RuntimeError("テストの結果が読めません")
+    return data
+
+
+def failing_tests(spec: dict[str, Any], config: dict[str, Any]) -> tuple[set[str], int]:
+    """unittest ゲートのテストを別プロセスで走らせ、落ちたテスト ID と総数を返す。"""
+    data = run_unittest(spec, config)
     return set(data["failing"]), int(data["total"])
 
 
-def gate_unittest(spec: dict[str, Any], config: dict[str, Any], known: set[str]) -> Gate:
+def gate_unittest(
+    spec: dict[str, Any],
+    config: dict[str, Any],
+    known: set[str],
+    approval: dict[str, Any] | None = None,
+) -> Gate:
+    """新しく落ちたテスト・新しく飛ばされた（skip）テスト・減ったテスト・無いディレクトリで落とす。
+
+    飛ばす・消すは「落ちるテストを通す」いちばん簡単な抜け道なので、承認時点の記録と比べる。
+    承認時点の記録（known_skipped / known_totals）がない古い承認では、飛ばしの確認は省く。
+    """
     name = str(spec.get("name", "tests"))
     try:
-        failed, total = failing_tests(spec, config)
+        data = run_unittest(spec, config)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         return Gate(name, False, str(e))
+    failed, total = set(data["failing"]), int(data["total"])
+    skipped = set(data.get("skipped", []))
+    problems: list[str] = []
+    if data.get("missing_dirs"):
+        problems.append("テストのディレクトリがありません: " + ", ".join(data["missing_dirs"]))
     new = sorted(failed - known)
+    if new:
+        problems.append(
+            f"新しく落ちたテストが {len(new)} 件（承認時から落ちていたものは除く）:\n"
+            + "\n".join(new[:MAX_DETAIL_LINES])
+        )
+    approval = approval or {}
+    if "known_skipped" in approval:
+        new_skip = sorted(skipped - set(approval.get("known_skipped", [])))
+        if new_skip:
+            problems.append(
+                f"承認時点より飛ばされた（skip）テストが {len(new_skip)} 件増えています:\n"
+                + "\n".join(new_skip[:MAX_DETAIL_LINES])
+            )
+    known_total = (approval.get("known_totals") or {}).get(name)
+    if isinstance(known_total, int) and total < known_total:
+        problems.append(f"テストの数が減っています（承認時 {known_total} 件 → いま {total} 件）")
     info: dict[str, object] = {
         "total": total,
         "failed": len(failed),
+        "skipped": len(skipped),
         "fixed_known": sorted(known - failed),
     }
-    if new:
-        return Gate(
-            name,
-            False,
-            f"新しく落ちたテストが {len(new)} 件（承認時から落ちていたものは除く）:\n"
-            + "\n".join(new[:MAX_DETAIL_LINES]),
-            info,
-        )
+    if problems:
+        return Gate(name, False, "\n".join(problems), info)
     note = f"{total} 件中、新しい失敗なし"
     if known & failed:
         note += f"（承認時から落ちている {len(known & failed)} 件は対象外）"
@@ -204,6 +239,15 @@ def gate_append_only(patterns: list[str], base: str) -> Gate:
             + "\n".join(removed),
         )
     return Gate("append-only", True)
+
+
+def _pinned_base(feature: str) -> str | None:
+    """実行中なら、開始時に記録した承認コミット（.loop/<feature>/start.json の base）。"""
+    if load_state() is None:
+        return None
+    snap = read_json(feature_dir(feature) / "start.json")
+    base = snap.get("base") if isinstance(snap, dict) else None
+    return str(base) if base else None
 
 
 def learned_gates(
@@ -318,10 +362,10 @@ def gate_spec_intact(spec_dir: Path, base: str) -> Gate:
     rel_dir = spec_dir.relative_to(ROOT)
     if git("status", "--porcelain", "--", str(rel_dir / APPROVAL_NAME)).strip():
         problems.append(f"{APPROVAL_NAME} が承認後に変更されています")
-    for name in git("diff", "--name-only", base, "--", str(rel_dir)).splitlines():
+    for name in git_paths("diff", "--name-only", base, "--", str(rel_dir)):
         if Path(name).name not in ("tasks.md", APPROVAL_NAME):
             problems.append(f"{name} が承認後に変更されています")
-    for name in git("ls-files", "--others", "--exclude-standard", "--", str(rel_dir)).splitlines():
+    for name in git_paths("ls-files", "--others", "--exclude-standard", "--", str(rel_dir)):
         problems.append(f"{name} が承認後に追加されています")
     tasks_rel = rel_dir / "tasks.md"
     before = git("show", f"{base}:{tasks_rel}", check=False)
@@ -377,6 +421,19 @@ def run_gates(
     if spec_dir is not None:
         approval = read_json(spec_dir / APPROVAL_NAME)
         base = approval_commit(spec_dir)
+        pinned = _pinned_base(spec_dir.name)
+        if pinned is not None and base is not None and pinned != base:
+            # 承認コミットは「approval.json を最後にコミットしたもの」なので、実行中に誰かが
+            # approval.json ごとコミットすると起点が動き、仕様・frozen・既知の失敗の確認がすり抜ける。
+            # 開始時点の承認コミットに固定し、動いていたら止める
+            return [
+                Gate(
+                    "approved",
+                    False,
+                    f"承認の起点が開始後に変わっています（開始時 {pinned[:7]} → いま {base[:7]}）。"
+                    "実行中に approval.json を含むコミットがあったためです。人が確かめて承認し直してください。",
+                )
+            ]
         if approval is None or base is None:
             return [
                 Gate(
@@ -395,13 +452,14 @@ def run_gates(
     stopped = False
     for spec in config.get("gates", []):
         if spec.get("type") == "unittest":
-            gates.append(gate_unittest(spec, config, known))
+            gates.append(gate_unittest(spec, config, known, approval))
         else:
             gates.append(gate_command(spec, base, env_extra))
         if spec.get("stop_on_fail") and not gates[-1].ok:
             stopped = True
             break  # 例: ビルドが落ちたら後のチェックは意味がない
-    if spec_dir is not None and not stopped:
+    if spec_dir is not None and not stopped and not phase:
+        # 学んだチェックは仕上がり全体に対するものなので、フェーズの途中（--phase）では回さない
         gates += learned_gates(config, spec_dir, base, env_extra)
     score = config.get("score") or {}
     if score.get("run") and score.get("in_gates", True) and all(g.ok for g in gates):
