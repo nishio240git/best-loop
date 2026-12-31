@@ -107,6 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     else:
         sys.stdout.write(text + "\n")
+    # どれかの測定が失敗していたら 0 以外で終える（CI が「測れなかった」を見逃さないように）
+    failed = [k for k, v in report.items() if isinstance(v, dict) and v.get("error")]
+    if failed:
+        sys.stderr.write("測れなかった項目: " + ", ".join(failed) + "\n")
+        return 1
     return 0
 
 

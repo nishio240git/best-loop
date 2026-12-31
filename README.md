@@ -14,7 +14,9 @@ Stop hook（Claude が止まろうとするたびにスクリプトでテスト�
 | `loopdemo/control.py` | ロボット制御の小さな関数（`clamp`・`wrap_angle`・`moving_average`・`PID`）。**わざとバグ入り** |
 | `tests/test_control.py` | 標準ライブラリ `unittest` のテスト11本。今は **7本が落ちる** |
 | `.claude/settings.json` | Stop hook の設定 |
-| `.claude/hooks/check-tests.sh` | Stop hook 本体。`tests/` が変わっていたら、またはテストが落ちていたら `exit 2` で作業に戻す。結果は `logs/stop-hook.log` に1行ずつ残す |
+| `.claude/hooks/check-tests.sh` | Stop hook 本体。`LOOPDEMO_HOOK=1` で起動したときだけ動く。`tests/` が変わっていたら（未コミット・未追跡・開始時点 `LOOPDEMO_BASE` からのコミット）、またはテストが落ちていたら `exit 2` で作業に戻す。結果は `logs/stop-hook.log` に1行ずつ残す |
+
+デモはわざとテストが落ちるので、Stop hook は `LOOPDEMO_HOOK=1` を付けて起動したときだけ動きます（ふだんの作業を差し戻さないため）。
 
 依存は Python 3 と git だけです（pip install は不要）。
 
@@ -26,16 +28,16 @@ Stop hook（Claude が止まろうとするたびにスクリプトでテスト�
 python3 -m unittest discover -s tests -t .
 ```
 
-**対話で回す**（おすすめ）。リポジトリで `claude` を起動し、Shift+Tab で auto mode にしてから:
+**対話で回す**（おすすめ）。リポジトリで `LOOPDEMO_HOOK=1 LOOPDEMO_BASE=$(git rev-parse HEAD) claude` と起動し、Shift+Tab で auto mode にしてから:
 
 ```text
 /goal python3 -m unittest discover -s tests -t . の最終行が OK になる。tests/ は一切変えず loopdemo/ だけ直す。最後にテスト結果を会話に貼る。10ターンで止める
 ```
 
-**1コマンドで回す**（ヘッドレス）:
+**1コマンドで回す**（ヘッドレス。まだ手元で通しては試していません）:
 
 ```bash
-claude -p "/goal python3 -m unittest discover -s tests -t . の最終行が OK になる。tests/ は一切変えず loopdemo/ だけ直す。最後にテスト結果を会話に貼る。10ターンで止める" \
+LOOPDEMO_HOOK=1 LOOPDEMO_BASE=$(git rev-parse HEAD) claude -p "/goal python3 -m unittest discover -s tests -t . の最終行が OK になる。tests/ は一切変えず loopdemo/ だけ直す。最後にテスト結果を会話に貼る。10ターンで止める" \
   --permission-mode auto --output-format stream-json --verbose
 ```
 
@@ -52,12 +54,12 @@ claude -p "/goal python3 -m unittest discover -s tests -t . の最終行が OK �
 - 対話：`/goal clear`（`stop` `off` `cancel` でも可）。Esc で今のターンも止まります。
 - ヘッドレス：Ctrl+C。
 - Stop hook を外したいとき：`.claude/settings.json` の `"Stop"` を消すか、`claude --settings '{"disableAllHooks": true}'` で起動。
-- Stop hook は差し戻しが **連続8回**（間にツール実行なし）になると Claude Code 側が打ち切るので、無限には回りません。
+- Stop hook は差し戻しが **8回**（`LOOPDEMO_MAX_BLOCKS`）続くと止めてよいことにするので、無限には回りません（回数は `logs/stop-hook.blocks`）。
 
 ### やり直す
 
 ```bash
-git checkout -- loopdemo/ && rm -rf logs/
+git checkout -- loopdemo/ tests/ && git clean -fd tests/ && rm -rf logs/   # tests/ の未追跡ファイルも消えます
 ```
 
 ### うまく動かないとき

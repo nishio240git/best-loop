@@ -25,6 +25,8 @@ jobs:
           ref: plugin            # 実際に使うときはコミットに固定する
           path: .ci/best-loop
           token: ${{ secrets.BEST_LOOP_READ_TOKEN }}  # best-loop が private の場合だけ
+      - name: best-loop の取り出し先を変更の対象から外す（gates が best-loop 自身を lint しないように）
+        run: echo ".ci/" >> .git/info/exclude
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

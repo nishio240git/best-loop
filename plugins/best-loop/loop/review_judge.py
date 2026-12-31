@@ -105,6 +105,18 @@ def same_issue(a: dict[str, Any] | Finding, b: dict[str, Any] | Finding) -> bool
     return ratio >= SIMILARITY
 
 
+def waiver_matches(w: dict[str, Any], f: Finding) -> bool:
+    """人が受け入れた指摘（waivers.json）に当たるか。key が同じか、ファイルと（空白・記号を除いた）タイトルが
+    まったく同じときだけ。タイトルの近さで当てると、別の重大指摘まで黙って受け入れてしまうため。"""
+    if w.get("key") and w.get("key") == f.key:
+        return True
+    return (
+        bool(w.get("title"))
+        and w.get("file") == f.file
+        and _norm(str(w["title"])) == _norm(f.title)
+    )
+
+
 def continues(prev: dict[str, Any], f: Finding) -> bool:
     """f は前ラウンドの重大指摘 prev の続きか。レビュー役が repeats で明示していればそれを優先する。"""
     if f.repeats:
@@ -169,7 +181,7 @@ def classify(
     重複はまとめる。"""
     kept: list[Finding] = []
     for f in findings:
-        waiver = next((w for w in waivers or [] if same_issue(w, f)), None)
+        waiver = next((w for w in waivers or [] if waiver_matches(w, f)), None)
         if waiver is not None:
             f.status = "waived"
             f.notes.append(
@@ -302,6 +314,24 @@ def judge(
 # ---- 1. 指摘を機械チェックにする ---------------------------------------------
 
 
+# check に使ってはいけないもの（書き換え・削除・ネットワーク・承認・ループの記録への手出し）
+_UNSAFE_CHECK = re.compile(
+    r"(>(?!&)|\b(rm|mv|cp|tee|truncate|dd|ln|unlink|chmod|chown|curl|wget|ssh|scp|nc|git\s+(push|commit|"
+    r"checkout|restore|reset|stash|clean|rebase|merge|apply))\b|\bsed\b[^|;&\n]*\s-i|open\(|write_text|"
+    r"\.loop\b|approve|\beval\b|\bexec\b)"
+)
+
+
+def unsafe_check(cmd: str) -> str:
+    """check に使えない理由（使えるなら空文字）。check は「読むだけ」のコマンドに限る。"""
+    if _UNSAFE_CHECK.search(cmd):
+        return "書き換え・削除・ネットワーク・承認・ループの記録に触れる check は使えない"
+    proc = subprocess.run(["bash", "-n", "-c", cmd], capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return "check がシェルとして読めない"
+    return ""
+
+
 def run_check(cmd: str, timeout: int = CHECK_TIMEOUT) -> tuple[int, str]:
     """指摘の check をプロジェクト直下で実行する。0 = 問題なし、それ以外 = 問題が残っている。"""
     env = dict(os.environ, BEST_LOOP_PROJECT=str(ROOT))
@@ -344,12 +374,21 @@ def promote_checks(
         if f.check in known:
             f.notes.append("この check はすでに機械チェックになっている")
             continue
+        why = unsafe_check(f.check)
+        if why:
+            f.notes.append(f"{why}ので機械チェックにしない")
+            continue
         rc, out = run_check(f.check)
         if rc == 0:
             f.notes.append("check がいまの問題を再現しない（通ってしまう）ので機械チェックにしない")
             continue
         if rc == 124:
             f.notes.append(f"check が {CHECK_TIMEOUT} 秒で終わらないので機械チェックにしない")
+            continue
+        if rc == 2 or rc >= 126:
+            # 2 = test/grep の使い方の誤りやファイルがない、126/127 = 実行できない、128 以上 = シグナル。
+            # どれも「問題を再現した」のではなく check が壊れているので、昇格すると直しようのないゲートになる
+            f.notes.append(f"check が終了コード {rc} で壊れているようなので機械チェックにしない")
             continue
         entry = {
             "name": f"learned-{f.key}",
@@ -513,11 +552,14 @@ def main(argv: list[str] | None = None) -> int:
     prev_dir = base / f"round-{args.round - 1}"
     prev_verdict = read_json(prev_dir / "verdict.json")
     prev_responses = read_json(prev_dir / "responses.json", default=[]) or []
+    rebuilds = read_json(base / REBUILDS_NAME, default=[]) or []
+    # 「減らない」の判定は、作り直したあとのラウンドだけで数える（作り直し前の数を引きずると、
+    # 作り直したあとの最初の重大指摘で即 ESCALATE になり、足したラウンドが使われない）
+    first = max([int(r.get("round", 0)) for r in rebuilds] or [0]) + 1
     history = [
         len((read_json(base / f"round-{i}" / "verdict.json") or {}).get("blocking", []))
-        for i in range(1, args.round)
+        for i in range(first, args.round)
     ]
-    rebuilds = read_json(base / REBUILDS_NAME, default=[]) or []
     max_rounds = args.max_rounds + policy.rounds_after_rebuild * len(rebuilds)
     decision, reasons = judge(
         args.round,

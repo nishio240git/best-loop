@@ -29,7 +29,7 @@ from loop.common import (
     resolve_spec_dir,
     write_json,
 )
-from loop.gates import failing_tests, run_score
+from loop.gates import run_score, run_unittest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,12 +53,18 @@ def main(argv: list[str] | None = None) -> int:
     phases = parse_phases((spec_dir / "tasks.md").read_text(encoding="utf-8"))
     n_tasks = sum(len(p.tasks) for p in phases)
     failed: set[str] = set()
+    skipped: set[str] = set()
     total = 0
+    totals: dict[str, int] = {}
+    has_unittest = False
     for spec in config.get("gates", []):
         if spec.get("type") == "unittest":
-            ids, n = failing_tests(spec, config)
-            failed |= ids
-            total += n
+            has_unittest = True
+            data = run_unittest(spec, config)
+            failed |= set(data["failing"])
+            skipped |= set(data.get("skipped", []))
+            total += int(data["total"])
+            totals[str(spec.get("name", "tests"))] = int(data["total"])
     baseline = None
     if (config.get("score") or {}).get("run"):
         baseline, err = run_score(config)
@@ -95,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
             "approved_by": approver,
             "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "known_failures": sorted(failed),
+            # 飛ばし（skip）と数の減りを見るための承認時点の記録（unittest ゲートがあるときだけ）
+            **({"known_skipped": sorted(skipped), "known_totals": totals} if has_unittest else {}),
             "baseline_score": baseline,
         },
     )

@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from loop.common import ROOT, feature_dir, git, read_json, write_json
+from loop.common import ROOT, feature_dir, git, git_paths, read_json, write_json
 
 START_NAME = "start.json"
 DIRTY_MODES = ("stop", "exclude")
@@ -37,15 +37,13 @@ _IDENTITY = {
 
 
 def untracked() -> list[str]:
-    out = git("ls-files", "--others", "--exclude-standard", "--directory").splitlines()
+    out = git_paths("ls-files", "--others", "--exclude-standard", "--directory")
     return [p for p in out if p and not p.startswith(".loop/")]
 
 
 def dirty_paths(base: str) -> list[str]:
     """base から変わっている追跡ファイル（承認後のコミットと未コミットの両方。消したものも含む）。"""
-    return [
-        p for p in git("diff", "--name-only", base).splitlines() if p and not p.startswith(".loop/")
-    ]
+    return [p for p in git_paths("diff", "--name-only", base) if not p.startswith(".loop/")]
 
 
 def _git_env(*args: str, env: dict[str, str], stdin: str | None = None) -> str:
@@ -69,7 +67,7 @@ def _entry(rel: str) -> tuple[str, str] | None:
     if path.is_symlink():
         blob = _git_env("hash-object", "-w", "--stdin", env={}, stdin=os.readlink(path)).strip()
         return "120000", blob
-    if path.is_dir():  # サブモジュール
+    if path.is_dir() and (path / ".git").exists():  # サブモジュール
         proc = subprocess.run(
             ["git", "-C", str(path), "rev-parse", "HEAD"],
             capture_output=True,
@@ -77,7 +75,7 @@ def _entry(rel: str) -> tuple[str, str] | None:
             check=False,
         )
         return ("160000", proc.stdout.strip()) if proc.returncode == 0 else None
-    if not path.exists():
+    if not path.exists() or path.is_dir():  # 消えた、またはファイルがディレクトリに変わった
         return None
     blob = git("hash-object", "-w", "--", rel).strip()
     return ("100755" if os.access(path, os.X_OK) else "100644"), blob
@@ -123,7 +121,7 @@ def load_snapshot(feature: str, base: str) -> dict[str, Any]:
     if isinstance(snap, dict) and snap.get("base") == base and snap.get("start_commit"):
         return snap
     before_txt = feature_dir(feature) / "untracked-before.txt"
-    before = before_txt.read_text(encoding="utf-8").split() if before_txt.exists() else []
+    before = before_txt.read_text(encoding="utf-8").splitlines() if before_txt.exists() else []
     return {
         "base": base,
         "head": base,
@@ -140,8 +138,8 @@ def _is_before(path: str, before: list[str]) -> bool:
 def new_untracked(snap: dict[str, Any]) -> list[str]:
     """開始時点にはなかった未追跡ファイル（個々のファイルで）。"""
     before = [str(b) for b in snap.get("untracked_before", [])]
-    out = git("ls-files", "--others", "--exclude-standard").splitlines()
-    return [p for p in out if p and not p.startswith(".loop/") and not _is_before(p, before)]
+    out = git_paths("ls-files", "--others", "--exclude-standard")
+    return [p for p in out if not p.startswith(".loop/") and not _is_before(p, before)]
 
 
 def run_files(snap: dict[str, Any]) -> list[str]:
@@ -149,15 +147,24 @@ def run_files(snap: dict[str, Any]) -> list[str]:
     start = str(snap["start_commit"])
     tracked = [
         p
-        for p in git("diff", "--name-only", "--diff-filter=d", start).splitlines()
-        if p and not p.startswith(".loop/")
+        for p in git_paths("diff", "--name-only", "--diff-filter=d", start)
+        if not p.startswith(".loop/")
     ]
     return sorted({*tracked, *new_untracked(snap)})
 
 
 def run_patch(snap: dict[str, Any]) -> str:
     """この実行の差分（開始時点のスナップショット → 今の作業ツリー）。"""
-    patch = git("diff", str(snap["start_commit"]), "--", ".", ":(exclude).loop")
+    patch = git(
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-renames",
+        str(snap["start_commit"]),
+        "--",
+        ".",
+        ":(exclude).loop",
+    )
     for f in new_untracked(snap):
         proc = subprocess.run(
             ["git", "diff", "--no-index", "--", "/dev/null", f],

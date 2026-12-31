@@ -12,7 +12,7 @@ best-loop ctl stop                # 実行中の印を外す
 best-loop ctl plugin-args         # claude に足す引数（プラグインが入っていなければ --plugin-dir <このプラグイン>）
 best-loop ctl check-agents        # レビュー観点ごとのレビュー役（agents/review-<観点>.md）があるか
 best-loop ctl rebuilds-left       # あと何回作り直せるか
-best-loop ctl rebuild --round N   # 修理をやめ、実装を承認時点に戻す（前の試みは .loop/<feature>/attempts/ に残す）
+best-loop ctl rebuild --round N   # 修理をやめ、実装を開始時点に戻す（前の試みは .loop/<feature>/attempts/ に残す）
 best-loop ctl usage [FEATURE]     # .loop/<feature>/ の記録から、役ごとの出力トークンと費用を集計する（比較実験用）
 """
 
@@ -44,6 +44,7 @@ from loop.common import (
     approval_commit,
     feature_dir,
     git,
+    git_paths,
     load_config,
     load_state,
     loop_policy,
@@ -101,9 +102,17 @@ def cmd_start(args: argparse.Namespace) -> int:
         snap = load_snapshot(feature, base)
         note = "続きから（開始時点の記録を使う）"
     elif resume:
-        # 以前の版で始めた実行の続き: 開始時点が分からないので、以前どおり承認時点から比べる
+        # 以前の版で始めた実行の続き（または承認し直したあと）: 開始時点が分からないので、
+        # 以前どおり承認時点から比べる。別の仕様の変更が混ざりうるので、はっきり知らせる
         snap = load_snapshot(feature, base)
         note = "続きから（開始時点の記録がないので承認時点から比べる）"
+        dirty = dirty_paths(base)
+        if dirty:
+            print(
+                "注意: 開始時点の記録がないので、承認時点から変わったファイルがすべてレビューに入ります"
+                f"（{len(dirty)} ファイル: {', '.join(dirty[:5])}{' ほか' if len(dirty) > 5 else ''}）。"
+                "別の仕様の変更が含まれていないか確かめてください。"
+            )
     else:
         dirty = dirty_paths(base)
         if dirty and mode == "stop":
@@ -462,16 +471,13 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     adir = fdir / "attempts" / f"attempt-{n}"
     adir.mkdir(parents=True, exist_ok=True)
 
-    tracked = [
-        p
-        for p in git("diff", "--name-only", start).splitlines()
-        if p and not p.startswith(".loop/")
-    ]
+    tracked = [p for p in git_paths("diff", "--name-only", start) if not p.startswith(".loop/")]
     added_untracked = new_untracked(snap)
 
     # 前の試みを残す（追跡ファイルは差分、新しい未追跡ファイルはコピー）
     (adir / "tracked.patch").write_text(
-        git("diff", "--binary", start, "--", ".", ":(exclude).loop"), encoding="utf-8"
+        git("diff", "--no-renames", "--binary", start, "--", ".", ":(exclude).loop"),
+        encoding="utf-8",
     )
     for rel in added_untracked:
         src = ROOT / rel
@@ -485,9 +491,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     # 開始時点に戻す。作業ツリーは開始時点の中身に、index は HEAD に（開始時点に未コミットだった
     # 変更は未コミットのまま戻る）。開始時点になかったのに index に載ったファイルは外して消す
     in_start = (
-        set(git("ls-tree", "-r", "--name-only", start, "--", *tracked).splitlines())
-        if tracked
-        else set()
+        set(git_paths("ls-tree", "-r", "--name-only", start, "--", *tracked)) if tracked else set()
     )
     restore = [p for p in tracked if p in in_start]
     added = [p for p in tracked if p not in in_start]

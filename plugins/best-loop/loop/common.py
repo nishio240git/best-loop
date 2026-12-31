@@ -155,6 +155,25 @@ def git(*args: str, check: bool = True) -> str:
     return proc.stdout
 
 
+def git_paths(*args: str, check: bool = False) -> list[str]:
+    """パスを返す git コマンドを -z 付きで実行し、パスの一覧を返す。
+
+    空白・日本語のファイル名でも正しく扱うため（既定の core.quotePath だと日本語は
+    "\\346..." と引用されて一致しなくなる）。diff はリネームを検出させない（旧名を見落とさないため）。
+    """
+    extra = ["--no-renames"] if args and args[0] == "diff" else []
+    proc = subprocess.run(
+        ["git", "-c", "core.quotepath=false", args[0], *extra, "-z", *args[1:]],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return [p for p in proc.stdout.split("\0") if p]
+
+
 def read_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
@@ -195,8 +214,8 @@ def approval_commit(spec_dir: Path) -> str | None:
 def changed_files(base: str | None, include_deleted: bool = False) -> list[str]:
     """base（なければ HEAD）から作業ツリーまでに変わったファイル（未追跡を含む）。"""
     flt = [] if include_deleted else ["--diff-filter=d"]
-    tracked = git("diff", "--name-only", *flt, base or "HEAD", check=False).splitlines()
-    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    tracked = git_paths("diff", "--name-only", *flt, base or "HEAD")
+    untracked = git_paths("ls-files", "--others", "--exclude-standard")
     return sorted({p for p in tracked + untracked if p and not p.startswith(".loop/")})
 
 

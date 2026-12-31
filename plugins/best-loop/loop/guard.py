@@ -36,11 +36,19 @@ _APPROVE = re.compile(
     re.IGNORECASE,
 )
 _CHECKOUT = re.compile(r"\bgit\b[^|;&\n]*\b(checkout|restore)\b")
-_RECORDS = re.compile(r"(learned-checks|rebuilds|waivers|start)\.json")
-# 記録を書き換え・消しうる操作（完全ではない。主な抜け道をふさぐためのもの）
-_WRITES = re.compile(
-    r">|\b(rm|mv|cp|tee|truncate|dd|ln|unlink|install)\b|\bsed\b[^|;&\n]*\s-i|\bopen\(|write_text|\bjq\b"
+_RECORDS = re.compile(r"(?<![\w-])(learned-checks|rebuilds|waivers|start|approval)\.json")
+# ループの記録のディレクトリそのものを消す・動かす（作り直しの回数や学んだチェックが消えるため）
+_LOOP_DIR_WRITE = re.compile(
+    r"\b(rm|mv|find)\b[^|;&\n]*(^|[\s/'\"])\.loop(/|\b)|\.loop\b[^|;&\n]*-delete"
 )
+# 記録を書き換え・消しうる操作（完全ではない。主な抜け道をふさぐためのもの）。
+# 2>/dev/null や 2>&1 は書き換えではないので数えない
+_WRITES = re.compile(
+    r"(?<![0-9&])>(?![&])(?!\s*/dev/null)|\b(rm|mv|cp|tee|truncate|dd|ln|unlink|install|remove)\b"
+    r"|\bsed\b[^|;&\n]*\s-i|\bopen\(|write_text|\bjq\b"
+)
+# 作業ツリーをまとめて巻き戻す git 操作（frozen の確認や作業記録をすり抜けられるので、実行中は拒否）
+_GIT_WIPE = re.compile(r"\bgit\b[^|;&\n]*\b(reset\s+--hard|stash|clean)\b")
 
 
 def frozen_patterns() -> list[str]:
@@ -64,23 +72,47 @@ def _rel(token: str) -> str:
         return token
 
 
+def _touches_frozen(rel: str, patterns: list[str]) -> bool:
+    """rel（ファイルかディレクトリ）が frozen なパスに当たるか、frozen なパスを含むか。"""
+    if rel in (".", ""):
+        return True  # git checkout . / git restore . は全部を巻き戻す
+    if match_any(rel, patterns):
+        return True
+    prefix = rel.rstrip("/") + "/"
+    for pat in patterns:
+        bare = pat.rstrip("/*").rstrip("/")
+        if bare == rel.rstrip("/") or pat.startswith(prefix):
+            return True
+    return False
+
+
 def check_bash_command(command: str) -> str:
     if not command.strip():
         return ""
     if _APPROVE.search(command):
         return "best-loop approve はエージェントには禁止されています。人がターミナルから実行してください。"
-    if _loop_active() and _RECORDS.search(command) and _WRITES.search(command):
+    if not _loop_active():
+        return ""
+    if (_RECORDS.search(command) and _WRITES.search(command)) or _LOOP_DIR_WRITE.search(command):
         return (
-            "learned-checks.json・rebuilds.json・start.json・waivers.json は判定役と人が書く記録です。"
-            "パイプライン実行中はエージェントが書き換えたり消したりできません（読むのは構いません）。"
+            "learned-checks.json・rebuilds.json・start.json・waivers.json・approval.json と .loop/ は"
+            "判定役と人が書く記録です。パイプライン実行中はエージェントが書き換えたり消したりできません"
+            "（読むのは構いません）。"
         )
-    if _loop_active() and _CHECKOUT.search(command):
+    if _GIT_WIPE.search(command):
+        return (
+            "git reset --hard・git stash・git clean はパイプライン実行中は禁止されています"
+            "（作業ツリーをまとめて巻き戻すと、frozen の確認や作業記録が意味を失うため）。"
+        )
+    if _CHECKOUT.search(command):
         patterns = frozen_patterns()
         try:
             tokens = shlex.split(command)
         except ValueError:
             tokens = command.split()
-        hit = sorted({t for t in tokens if not t.startswith("-") and match_any(_rel(t), patterns)})
+        hit = sorted(
+            {t for t in tokens if not t.startswith("-") and _touches_frozen(_rel(t), patterns)}
+        )
         if hit:
             return (
                 "frozen なパス（" + ", ".join(hit) + "）に対する git checkout/restore は"
@@ -92,15 +124,54 @@ def check_bash_command(command: str) -> str:
 def check_edit_path(file_path: str) -> str:
     if not file_path.strip() or not _loop_active():
         return ""
-    if match_any(_rel(file_path), LOOP_PROTECTED):
+    if match_any(_rel(file_path), [*LOOP_PROTECTED, "*approval.json"]):
         return f"{file_path} は判定役と人が書く記録です。パイプライン実行中は変更できません。"
     if match_any(_rel(file_path), frozen_patterns()):
         return f"{file_path} は frozen なパスです。パイプライン実行中は変更できません（直す必要があるなら人に戻してください）。"
     return ""
 
 
+def hook(raw: str) -> str:
+    """PreToolUse hook の入力（JSON）を読み、拒否するなら hook の出力（JSON）を返す。許可なら空文字。
+
+    読めない入力は安全側で拒否する（以前は jq がないと黙って許可になっていた）。
+    """
+    import json
+
+    try:
+        data = json.loads(raw)
+        tool = str(data.get("tool_name") or "")
+        tin = data.get("tool_input") or {}
+    except (ValueError, AttributeError):
+        reason = "best-loop の PreToolUse hook が入力を読めなかったので、安全側で拒否しました。"
+    else:
+        if tool == "Bash":
+            reason = check_bash_command(str(tin.get("command") or ""))
+        elif tool in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
+            reason = check_edit_path(str(tin.get("file_path") or tin.get("notebook_path") or ""))
+        else:
+            reason = ""
+    if not reason:
+        return ""
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        },
+        ensure_ascii=False,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
+    if argv == ["hook"]:
+        out = hook(sys.stdin.read())
+        if out:
+            print(out)
+        return 0
     if len(argv) != 2:
         return 0
     kind, value = argv
