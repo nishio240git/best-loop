@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# best-loop のコマンド入口。プラグインを有効にすると Claude Code の Bash ツールの PATH に入る。
+# 人がターミナルから使うときは、このファイルを直接呼ぶか、bin/ を PATH に足す。
+set -euo pipefail
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+PLUGIN_ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+exec "${BEST_LOOP_PYTHON:-python3}" "$PLUGIN_ROOT/loop/cli.py" "$@"

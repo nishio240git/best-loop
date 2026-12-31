@@ -1,0 +1,19 @@
+{
+  "_comment": "best-loop リポジトリ自身で回すときの設定（題材 loopdemo/ とプラグイン本体の Python）",
+  "gates": [
+    {"name": "ruff-check", "run": "python3 -m ruff check .", "hint": "pip install -r requirements-dev.txt で ruff を入れてください"},
+    {"name": "ruff-format", "run": "python3 -m ruff format --check {changed:loopdemo/*.py,tests/*.py,plugins/*.py}", "hint": "python3 -m ruff format <file> で整形できます"},
+    {"name": "mypy", "run": "python3 -m mypy"},
+    {"name": "compile", "run": "python3 -m compileall -q loopdemo plugins/best-loop/loop"},
+    {"name": "tests", "type": "unittest", "dirs": ["tests"]},
+    {"name": "plugin-tests", "type": "unittest", "dirs": ["plugins/best-loop/tests"], "top": "plugins/best-loop"}
+  ],
+  "protect": {
+    "frozen": [],
+    "append_only": ["tests/"]
+  },
+  "review": {
+    "perspectives": ["spec", "safety", "realtime", "maintainability"],
+    "max_rounds": 3
+  }
+}

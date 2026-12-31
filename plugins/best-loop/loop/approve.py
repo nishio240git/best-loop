@@ -1,6 +1,6 @@
-"""関門1：人が仕様を承認する。Claude には実行させない（.claude/settings.json で禁止）。
+"""関門1：人が仕様を承認する。Claude には実行させない（プロジェクトの .claude/settings.json で禁止）。
 
-  python3 loop/approve.py specs/001-rate-limiter
+  best-loop approve specs/001-rate-limiter
 
 spec.md / plan.md / tasks.md がそろっているか確かめ、いま落ちているテスト（既知の失敗）を記録して
 specs/<feature>/approval.json を書き、仕様一式と一緒にコミットする。
@@ -18,8 +18,18 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from loop.common import APPROVAL_NAME, ROOT, SPEC_FILES, git, parse_phases, write_json
-from loop.gates import failing_tests
+from loop.common import (
+    APPROVAL_NAME,
+    ROOT,
+    SPEC_FILES,
+    ConfigError,
+    git,
+    load_config,
+    parse_phases,
+    resolve_spec_dir,
+    write_json,
+)
+from loop.gates import failing_tests, run_score
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,9 +39,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-commit", action="store_true", help="コミットせず approval.json だけ書く")
     args = ap.parse_args(argv)
 
-    spec_dir = (
-        (ROOT / args.spec_dir).resolve() if not args.spec_dir.is_absolute() else args.spec_dir
-    )
+    try:
+        config = load_config()
+    except ConfigError as e:
+        print(e)
+        return 1
+    spec_dir = resolve_spec_dir(args.spec_dir)
     missing = [n for n in SPEC_FILES if not (spec_dir / n).exists()]
     if missing:
         print(f"足りないファイル: {', '.join(missing)}（/speckit-plan, /speckit-tasks を先に）")
@@ -39,12 +52,31 @@ def main(argv: list[str] | None = None) -> int:
 
     phases = parse_phases((spec_dir / "tasks.md").read_text(encoding="utf-8"))
     n_tasks = sum(len(p.tasks) for p in phases)
-    failed, total = failing_tests()
+    failed: set[str] = set()
+    total = 0
+    for spec in config.get("gates", []):
+        if spec.get("type") == "unittest":
+            ids, n = failing_tests(spec, config)
+            failed |= ids
+            total += n
+    baseline = None
+    if (config.get("score") or {}).get("run"):
+        baseline, err = run_score(config)
+        if baseline is None:
+            print(f"成績を測れませんでした（承認前に直してください）: {err}")
+            return 1
     print(f"仕様: {spec_dir.relative_to(ROOT)}")
     print(f"タスク: {n_tasks} 件 / フェーズ {len(phases)} 個")
     for p in phases:
         print(f"  - {p.title}（{len(p.tasks)} 件）")
-    print(f"テスト: {total} 件中 {len(failed)} 件がいま落ちている → 既知の失敗として記録")
+    if total:
+        print(f"テスト: {total} 件中 {len(failed)} 件がいま落ちている → 既知の失敗として記録")
+    if baseline is not None:
+        keys = (config.get("score") or {}).get("show") or list(baseline)[:6]
+        print("成績（承認時点）: " + ", ".join(f"{k}={baseline.get(k)}" for k in keys))
+    target = spec_dir / "score-target.json"
+    if target.exists():
+        print(f"成績の目標: {target.read_text(encoding='utf-8').strip()}")
     print("spec.md / plan.md / tasks.md を読み、この内容で実装を始めてよいか判断してください。")
 
     if not args.yes:
@@ -63,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             "approved_by": approver,
             "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "known_failures": sorted(failed),
+            "baseline_score": baseline,
         },
     )
     if args.no_commit:
@@ -72,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     git("add", "--", rel)
     git("commit", "-m", f"仕様承認: {spec_dir.name}", "--", rel)
     print(f"承認をコミットしました: {git('rev-parse', '--short', 'HEAD').strip()}")
-    print(f"次: loop/run.sh {rel}  （または対話で /loop-run {rel}）")
+    print(f"次: best-loop run {rel}  （または対話で /best-loop:loop-run {rel}）")
     return 0
 
 

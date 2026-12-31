@@ -1,0 +1,12 @@
+{
+  "name": "best-loop",
+  "owner": {"name": "nishio240git"},
+  "description": "best-loop のループ型開発パイプラインを配るマーケットプレイス",
+  "plugins": [
+    {
+      "name": "best-loop",
+      "source": "./plugins/best-loop",
+      "description": "仕様 → 実装 → 機械チェック → 観点別の敵対的レビュー → 判定 のループ。チェックや成績は各リポジトリの .best-loop/config.json で指定する"
+    }
+  ]
+}

@@ -71,15 +71,48 @@ git checkout -- loopdemo/ && rm -rf logs/
 
 ## 2. 仕様から完成までのループ型開発パイプライン
 
-Spec Kit で仕様を決め（人が承認）、実装を機械チェック（ruff・mypy・コンパイル・テスト）で締め、
+Spec Kit で仕様を決め（人が承認）、実装を機械チェックで締め、
 品質観点ごとの敵対的レビュー（仕様適合・機能安全・リアルタイム性・保守性）で仕上げて PR にするループです。
-止まる条件はすべて決定的なコード（`loop/review_judge.py`）が決めます。
+止まる条件はすべて決定的なコード（判定役 `best-loop judge`）が決めます。
+
+仕組みは Claude Code のプラグイン（`plugins/best-loop/`）にまとめてあり、ほかのリポジトリにも差し込めます（3 章）。
+このリポジトリ自身の題材（`specs/001-rate-limiter`）で回すときは、プラグインをその場で読み込みます。
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
-python3 loop/approve.py specs/001-rate-limiter   # 人が仕様を承認
-loop/run.sh specs/001-rate-limiter               # 実装 → チェック → レビュー → PR 本文
+BL=plugins/best-loop/bin/best-loop
+$BL approve specs/001-rate-limiter                                         # 人が仕様を承認
+LOOP_CLAUDE_ARGS="--plugin-dir plugins/best-loop" $BL run specs/001-rate-limiter   # 実装 → チェック → レビュー → PR 本文
+# 対話なら: claude --plugin-dir plugins/best-loop で起動して /best-loop:loop-run specs/001-rate-limiter
 ```
 
-流れ・止まる条件・人が入る場所は [docs/pipeline.md](docs/pipeline.md)、重大度の定義は [docs/review-severity.md](docs/review-severity.md)、
-題材で回した記録は [docs/pipeline-run-log.md](docs/pipeline-run-log.md) にあります。
+流れ・止まる条件・人が入る場所・設定の書き方は [plugins/best-loop/docs/pipeline.md](plugins/best-loop/docs/pipeline.md)、
+重大度の定義は [plugins/best-loop/docs/review-severity.md](plugins/best-loop/docs/review-severity.md)、
+題材で回した記録は [docs/pipeline-run-log.md](docs/pipeline-run-log.md) にあります（記録はプラグイン化の前のパスで書かれています）。
+
+## 3. ほかのリポジトリに差し込む（プラグイン）
+
+このリポジトリはプラグインのマーケットプレイスを兼ねています（`.claude-plugin/marketplace.json`）。
+
+```text
+# Claude Code の中で（1回だけ）
+/plugin marketplace add nishio240git/best-loop
+/plugin install best-loop@best-loop
+```
+
+差し込む側のリポジトリでやること:
+
+1. `best-loop init`（または `/best-loop:loop-init`）で `.best-loop/config.json` の雛形と権限の設定を置く
+2. `.best-loop/config.json` に、そのリポジトリのビルド・テスト（`gates`）、変えさせないファイル（`protect`）、
+   成績の測り方（`score`）、レビュー観点（`review`）を書く
+3. チームで使うなら、リポジトリの `.claude/settings.json` にマーケットプレイスとプラグインを書いておくと、開いた人に入れるか聞かれる
+
+```json
+{
+  "extraKnownMarketplaces": {"best-loop": {"source": {"source": "github", "repo": "nishio240git/best-loop"}}},
+  "enabledPlugins": {"best-loop@best-loop": true}
+}
+```
+
+あとは 2 章と同じく、`/speckit-specify` → `best-loop approve` → `best-loop run`（または `/best-loop:loop-run`）。
+ターミナルから `best-loop` を使うには、このリポジトリを clone した場所の `plugins/best-loop/bin` を PATH に足します。

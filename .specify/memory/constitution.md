@@ -27,7 +27,7 @@
 
 ## 機械チェック
 
-ruff（lint と整形）、mypy、compileall、unittest を `loop/gates.py` で強制する。
+ruff（lint と整形）、mypy、compileall、unittest を `best-loop gates`（設定は `.best-loop/config.json`）で強制する。
 承認時点から落ちていたテストは「既知の失敗」として扱い、それ以外の新しい失敗は許さない。
 
 ## Governance
