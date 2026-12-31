@@ -88,6 +88,7 @@ $BL run specs/001-rate-limiter   # 実装 → チェック → レビュー → 
 # 対話なら: claude --plugin-dir plugins/best-loop で起動して /best-loop:loop-run specs/001-rate-limiter
 ```
 
+図は [plugins/best-loop/docs/pipeline-diagram.md](plugins/best-loop/docs/pipeline-diagram.md)、
 流れ・止まる条件・人が入る場所・設定の書き方は [plugins/best-loop/docs/pipeline.md](plugins/best-loop/docs/pipeline.md)、
 重大度の定義は [plugins/best-loop/docs/review-severity.md](plugins/best-loop/docs/review-severity.md)、
 題材で回した記録は [docs/pipeline-run-log.md](docs/pipeline-run-log.md) にあります（記録はプラグイン化の前のパスで書かれています）。

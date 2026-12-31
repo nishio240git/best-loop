@@ -5,6 +5,8 @@ Spec Kit で仕様を決め、実装を機械チェックで締め、品質観�
 
 ## 流れ
 
+図（Mermaid。GitHub でそのまま表示される）は [pipeline-diagram.md](pipeline-diagram.md) にあります：全体の流れ、判定役の決め方、機械チェックの中身、エージェントにさせないこと。
+
 ```text
  人                     エージェント（Claude Code）                      仕組み
  ──                     ─────────────────────────                      ──────
